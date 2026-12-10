@@ -147,7 +147,7 @@ def describe(frame: dict) -> str:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("path", type=Path, help="btsnoop_hci.log extracted from a bugreport")
+    ap.add_argument("path", type=Path, nargs="?", help="btsnoop_hci.log extracted from a bugreport")
     ap.add_argument("--json", type=Path, default=None, help="Write all decoded frames as JSON")
     ap.add_argument("--tz", type=float, default=8.0, help="UTC offset in hours for display")
     ap.add_argument("--all-dlci", action="store_true", help="Include RFCOMM DLCI 0 (control channel)")
@@ -157,6 +157,8 @@ def main() -> None:
     if args.selftest:
         selftest()
         return
+    if args.path is None:
+        ap.error("path is required unless --selftest is given")
 
     tz = datetime.timezone(datetime.timedelta(hours=args.tz))
     feed = acl_reassembler()
