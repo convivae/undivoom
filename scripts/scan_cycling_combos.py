@@ -78,11 +78,11 @@ try:
     for i, (label, steps) in enumerate(COMBOS, 1):
         if args.only and i not in {int(x) for x in args.only.split(",") if x.strip()}:
             continue
-        for kind, a, b in ((s[0], s[1], s[2]) for s in steps):
-            if kind == "frame":
-                client.send_frame(a, b)
+        for step in steps:
+            if step[0] == "frame":
+                client.send_frame(step[1], step[2])
             else:
-                client.send_json(a)
+                client.send_json(step[1])
             time.sleep(args.gap)
         say(f"TEST {i:02d} {label}  <<< watch now")
         time.sleep(args.wait)
