@@ -689,3 +689,20 @@ SDP 响应显示设备广播：`0x1101` SPP、`0x110B` Audio Sink、`0x110D` AVD
 - 我们当前的实现是「渲染成 128×128 帧 + `0x8B`」，功能上等价但不经过设备原生歌词渲染。
 - 若要实现原生歌词，需要在 Mac 侧作为 **AVRCP Target** 接入（打开 L2CAP PSM 0x0017，响应设备的属性请求），
   按上表结构回填属性 1/2 即可。待办见 `TODO.md` A1。
+
+### 18.5 Mac 侧原生歌词注入尝试（未成功）
+
+工具：`scripts/avrcp_target.swift` → `scripts/bin/avrcp_target`（IOBluetooth L2CAP 桥，
+支持 `--psm` 监听入站 / `--connect` 主动打开；`scripts/test_avrcp.py` 驱动）。
+
+| 尝试 | 结果 |
+| --- | --- |
+| 监听入站 L2CAP PSM `0x0017`（设备作 Controller 主动连） | 设备在歌词模式下 **25 秒内未发起 AVRCP 连接** |
+| Mac 主动打开 L2CAP PSM `0x0017`（先建立 SPP 再开） | `openL2CAPChannelSync` 失败，`IOReturn=0xE00002BC`（通用错误） |
+| 对照：主动打开 PSM `0x1001` / `0x0003` | **同样** `0xE00002BC` → 失败与 PSM 无关，是该 API 在此场景下不可用 |
+
+**结论：**
+- macOS 的 IOBluetooth 允许**注册**入站 L2CAP（`LISTENING psm=0x17` 成功），但设备只在**有 A2DP 音频会话**时才主动建立 AVRCP 链路
+  （抓包中 AVRCP 与 A2DP 同时存在）；纯 SPP + 歌词模式下设备不会连过来。
+- Mac 主动打开 L2CAP 在本场景一律失败（含已知可用的 RFCOMM PSM `0x0003`），暂未找到原因。
+- 因此**设备原生歌词注入在 Mac 侧当前不可行**；`scripts/lyric_show.py`（渲染帧 + `0x8B`）仍是可用方案。

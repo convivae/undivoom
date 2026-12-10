@@ -63,8 +63,14 @@
 - [x] **已定位原生歌词通道（实验 18）**：歌词走 **AVRCP**（L2CAP，非 SPP），
       手机音乐 App 把「当前歌词行」放进 **Title 属性**、真实歌名放进 Artist 属性；设备是 Controller，手机是 Target。
       酷我只给歌名、QQ 音乐给逐行歌词 —— 与用户实测一致。Divoom App 不参与。
-- [ ] **实现原生歌词注入**：Mac 侧作为 AVRCP Target 打开 L2CAP PSM 0x0017，响应设备的属性请求
-      （PDU 0x31 → 回 PDU 0x20，属性 1 = 歌词行、属性 2 = 歌名）。需要给 `spp_bridge.swift` 加 L2CAP 模式。
+- [x] 写了 Mac 侧 L2CAP/AVRCP 桥（`scripts/avrcp_target.swift` + `scripts/test_avrcp.py`）
+- [ ] **原生歌词注入在 Mac 侧当前不可行**（实验 18.5）：
+      - 设备只在有 **A2DP 音频会话**时才主动建立 AVRCP 链路；纯 SPP + 歌词模式下 25 秒内不连
+      - Mac 主动 `openL2CAPChannelSync` 一律失败（`0xE00002BC`，含已知可用的 PSM `0x0003`，与 PSM 无关）
+- [ ] 可选路线（需用户决定）：
+      - (a) 让 Mac 建立 A2DP 会话（最小音量/静音）触发设备连 AVRCP，再观察 macOS 自带 AVRCP Target 的元数据能否被我们影响
+      - (b) 在 rooted 手机上写 AVRCP Target（Android 10+ `listenUsingL2capChannel`），但系统自身占用 PSM 0x0017，可能冲突
+      - (c) 维持现状：`scripts/lyric_show.py` 渲染帧 + `0x8B`（已实机验证）
 - [ ] 备选：用最小音量做真实音乐播放（A2DP 推流）验证设备端歌词解析
 - 脚本：`scripts/test_lyric.py`、`scripts/test_text_channels.py`、`scripts/test_led_word.py`
 
