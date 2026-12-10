@@ -70,6 +70,7 @@
 
 ### B. 实用功能
 | **番茄钟** | `Tomato/ListCount`、`Tomato/SendOneByOne`、`Tomato/Start`、`Tomato/FocusAction`、`Tomato/FocusDone`、`Tomato/GetList`、`Tomato/GetFocusList` | ✅ **已打通**（实验 22）：列表写入 + `Tomato/Start` 进入番茄钟（表盘 ID 2）+ 倒计时可控；⚠️ **进入后无法用协议退出**（20 种尝试均失败），需按设备实体「返回」键 |
+| **定时计划** | `TimePlan/ListCount`、`TimePlan/SendOneByOne`、`TimePlan/GetPlan`、`TimePlan/Set`、`TimePlan/Close`、`TimePlan/Del`、`0x56 SPP_SET_TIME_MANAGE_INFO`、`0x57 SPP_GET_TIME_MANAGE_CTRL` | ⚠️ **部分**（实验 23）：设备主动索要计划；JSON 写入会**预览**一段保存的动画但**不按时触发**；蓝牙正确路径是 `0x56`（头部语义已明确），需先逆向 `p027c4/h.java` 像素编码器 |
 
 | 功能域 | 候选命令 | 备注 |
 | --- | --- | --- |
