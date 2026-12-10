@@ -702,6 +702,22 @@ def main() -> None:
     )
     s_cr.add_argument("clock_id", type=int)
 
+    s_show = sub.add_parser(
+        "clock-show",
+        help="Switch the DISPLAY to a clock face (Channel/SetClockSelectId)",
+    )
+    s_show.add_argument("clock_id", type=int)
+    s_show.add_argument(
+        "--clock-list",
+        default=str(Path(__file__).resolve().with_name("clock_list.json")),
+        help="JSON array of known clock ids to register before selecting",
+    )
+    s_show.add_argument(
+        "--no-sync",
+        action="store_true",
+        help="skip the 0xBD 0x2B device-info sync (and the clock-list handshake)",
+    )
+
     s_rc = sub.add_parser(
         "restore-clock",
         help="Replay the original app's connect sequence (leaves slideshow/gallery mode)",
@@ -827,6 +843,27 @@ def main() -> None:
                     and len(data) >= 5
                 ):
                     print(f"current clock id = {struct.unpack_from('<I', data, 1)[0]}")
+        elif args.cmd == "clock-show":
+            ids = json.loads(Path(args.clock_list).read_text())
+            if not args.no_sync:
+                client.send_frame(CMD_EXT, bytes([EXT_GET_DEVICE_INFO, 0x00]))
+                frames = client.drain_frames(2.0)
+                print_frames(frames)
+                asked = any(
+                    (f.get("json") or {}).get("Command") == "Channel/DeviceGetMyClock"
+                    for f in frames
+                )
+                if asked:
+                    wire = client.send_json(
+                        {"Command": "Channel/DeviceGetMyClock", "ClockList": ids}
+                    )
+                    print(f"-> {wire.hex()} (registering {len(ids)} clock ids)")
+                    print_frames(client.drain_frames(1.0))
+            wire = client.send_json(
+                {"Command": "Channel/SetClockSelectId", "ClockId": args.clock_id}
+            )
+            print(f"-> {wire.hex()}")
+            print_frames(client.drain_frames(1.5))
         elif args.cmd == "clock-select":
             wire = client.send_json({"Command": "Channel/SetClockSelectId", "ClockId": args.clock_id})
             print(f"-> {wire.hex()}")

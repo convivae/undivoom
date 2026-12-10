@@ -108,10 +108,11 @@ MiniToo 像素涂鸦（单帧与多帧）均走此链路，发送后硬件**自�
 | --- | --- | --- | --- |
 | `Channel/SetBrightness` | `Brightness` (`int`) | **Mac 独立脚本实机验证通过** | 极简 `{"Command":"Channel/SetBrightness","Brightness":15}` 即可改硬件亮度，再用 `0x31` 读回确认由 30 → 15 → 35；屏幕明暗变化由用户确认 |
 | `Device/GetStorageStatus` | 无必需业务字段 | **Mac 独立脚本实机验证通过** | 极简 `{"Command":"Device/GetStorageStatus"}` 返回 `04 01 55` + `{"Command":"Device/GetStorageStatus","Full":0}` |
-| `Channel/SetClockSelectId` | `ClockId` (`int`) | **Mac 独立脚本验证（协议层）** | 极简 `{"Command":"Channel/SetClockSelectId","ClockId":1}` 后，设备主动推送 `04 BD 55 2A <clockId:u32LE>`（实测 `1`）。`BaseParams.postSync` 对 `ServerAndBlueCommand` 列表内的命令会在蓝牙架构下额外走 `r.u().D()`（`BaseParams.java:131`），故蓝牙直发有效 |
+| `Channel/SetClockSelectId` | `ClockId` (`int`) | **Mac 独立脚本实机验证通过（含肉眼）** | **这是把显示切回表盘的命令。** 极简 `{"Command":"Channel/SetClockSelectId","ClockId":996}` 后设备显示翻页时钟；`1084`（Win00）、`993`（荧光绿）同样生效。**前置条件**：设备需先知道表盘列表（回复设备在 `BD 2B` 同步时推送的 `Channel/DeviceGetMyClock {StartNum,EndNum}`）；列表未登记时对真实 ID 无应答。脚本入口：`minitoo.py clock-show <id>`（先做 `BD 2B` 同步并自动回复列表） |
 | `Channel/DeviceGetMyClock` | `ClockList` (`int[]`) | 已发送，设备无应答 | 设备在 `BD 0x2B` 同步时主动推送 `{"Command":"Channel/DeviceGetMyClock","StartNum":1,"EndNum":100}` 索要列表（`MyClockModel.E()`）；脚本回 `ClockList:[1,2,3]` 后未收到应答 |
-| `Channel/ResetClock` | `ClockId` (`int`) | **Mac 独立脚本实机验证通过（设备应答）** | 极简 `{"Command":"Channel/ResetClock","ClockId":996}` 即得到设备推送 `04 BD 55 2A E4 03 00 00`（= 996）；`1084` 同样被接受（`3C 04 00 00`）。**与 `SetClockSelectId` 不同，它对服务器真实 ID 也有应答**，且不需要 `Token`/`UserId`/`DeviceId`/`DevicePassword`。脚本入口：`minitoo.py clock-reset <id>` |
-| `Channel/SetClockStyle` | `ClockId`, `StyleId` (`int`) | 已发送，**副作用：把设备表盘 ID 置 0** | 发送 `{ClockId:996,StyleId:0}` 后设备推送 `04 BD 55 2A 00000000`；需随后用 `Channel/ResetClock` 恢复 ID |
+| `Channel/ResetClock` | `ClockId` (`int`) | **Mac 独立脚本验证（仅协议层）** | 极简 `{"Command":"Channel/ResetClock","ClockId":996}` 即得到设备推送 `04 BD 55 2A E4 03 00 00`（= 996）；`1084` 同样被接受（`3C 04 00 00`）。**但它只改内部 ID，不切换显示**（对照组实测：发完后屏幕仍是上一个表盘）。不需要 `Token`/`UserId`/`DeviceId`/`DevicePassword`。脚本入口：`minitoo.py clock-reset <id>` |
+| `Channel/SetClockStyle` | `ClockId`, `StyleId` (`int`) | 已发送，**副作用：把设备表盘 ID 置 0** | 发送 `{ClockId:996,StyleId:0}` 后设备推送 `04 BD 55 2A 00000000`；需随后用 `Channel/SetClockSelectId` 恢复显示 |
+| `Channel/SetConfig` | `ClockId`, `GalleryShowTimeFlag`, `GalleryTime`, `SingleGalleyTime`, … | **Mac 独立脚本验证（会改变显示模式）** | `GalleryShowTimeFlag:1`（配 `GalleryTime`/`SingleGalleyTime`）会把设备推进**图库显示模式**；图库为空时显示“无信号”占位图。`GalleryShowTimeFlag:-1`（App 的取值）**单独发并不会让设备回表盘**。完整字段见 `WifiChannelSetConfigRequest` |
 | `Draw/ExitSync` / `Photo/Enter` / `Channel/GetClockInfo` / `Sys/GetConf` / `Channel/GetOnOffScreen` | — | 已发送，设备无应答 | 均属于 `DeviceAndServerCmd`/`ServerAndBlueCommand`（`BaseParams.java:131-133` 会把同一 JSON 同时发给设备），但在 MiniToo 上未观察到任何应答或画面变化 |
 
 ### 4.2 原生二进制控制命令

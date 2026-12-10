@@ -390,3 +390,30 @@
 ### 11.5 `0xAF 01` 再次被排除
 
 App 连接日志里有 `regionId 86 flag 87`，但**从未出现 `setConnectedFlag`**（`PostRegionId` 未返回 0），且本次 HCI 抓包的 36 帧连接序列中**没有 `0xAF`**，确认它不是连接命令。
+
+## 实验 12：三种显示状态与各自的恢复方式（Mac 独立）
+
+**会话：`artifacts/evidence/runtime/20261210-132940/`（16:00–16:40）；手机蓝牙关闭，仅 Mac SPP。**
+
+### 12.1 状态盘点
+
+| 状态 | 现象 | 进入方式 | 恢复方式 |
+| --- | --- | --- | --- |
+| 表盘 | 正常时钟 | `Channel/SetClockSelectId {ClockId:<真实ID>}` | — |
+| 图库 / 无信号 | 静态“电视机无信号”占位图 | `Channel/SetConfig` 带 `GalleryShowTimeFlag:1`（配 `GalleryTime`、`SingleGalleyTime`） | **`Channel/SetClockSelectId {ClockId:<真实ID>}`**（996 / 1084 / 993 均肉眼确认） |
+| 图片轮播（相册） | 多张图片不停切换、无时间 | 原 App 相册/云相册播放 | 重放 App 的 36 帧连接序列（`minitoo.py restore-clock`，实测有效） |
+
+### 12.2 关键结论
+
+- **`Channel/SetClockSelectId` 是切显示的命令**；`Channel/ResetClock` 只改内部 ID（设备回执 `04 BD 55 2A <id>`）**不切显示**——两者是不同语义，之前的“`SetClockSelectId` 不可用”结论是错的（当时设备未登记表盘列表，对真实 ID 无应答）。
+- **`SetClockSelectId` 的前置条件**：设备必须先知道表盘列表。设备在 `BD 2B 00` 同步时会推送 `Channel/DeviceGetMyClock {StartNum:1,EndNum:100}`，需要回复 `{"Command":"Channel/DeviceGetMyClock","ClockList":[...]}`。`minitoo.py clock-show <id>` 已封装“同步 → 回复列表 → 选表盘”。
+- **单帧扫描（36 帧逐条单发）全部无效**：从“图库/无信号”态出发，没有任意单帧能回到表盘。
+- **完整 36 帧重放对“图库/无信号”态无效**，但对“图片轮播”态有效——两种状态需要不同恢复路径。
+- **`Channel/SetConfig` 的 `GalleryShowTimeFlag:-1`（App 取值）单独发不会回表盘**。
+- **没有可编程的显示状态探针**：18 个探针（`BD 2F`、`BD 13`、`BD 18`、`BD 27`、`0xA2` 场景、`0x13`、`0x15`、`0xB0`、`0x1F`、`0x31`、`0x0B`、`0x36`、`0x37`、`0x42`、`0x46`、`0x57`、`0x97`）在“表盘态”与“图库/无信号态”下应答完全一致，显示状态只能靠肉眼确认。
+
+### 12.3 复现脚本（均由用户执行并肉眼观察）
+
+- `scripts/scan_single_frames.py`：逐帧单发扫描（可 `--only`、`--settle`、`--wait`、`--no-restore`）。
+- `scripts/scan_clock_restore.py`：候选命令扫描（6 条）。
+- `scripts/confirm_clock_restore.py`：确认扫描（`SetClockSelectId` ×3 + `ResetClock` 对照）。
