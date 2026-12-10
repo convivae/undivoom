@@ -40,6 +40,8 @@ ap.add_argument("--psm", default="0x0017")
 ap.add_argument("--wait", type=float, default=25.0)
 ap.add_argument("--clock-id", type=int, default=996)
 ap.add_argument("--no-lyric", action="store_true", help="do not send Lyric/Enter")
+ap.add_argument("--play", type=Path, help="audio file to play during the wait window")
+ap.add_argument("--music", action="store_true", help="play via Music.app (publishes Now Playing metadata)")
 ap.add_argument("--no-restore", action="store_true")
 args = ap.parse_args()
 
@@ -93,6 +95,20 @@ try:
         client.send_json({"Command": "Lyric/Enter"})
         say("Lyric/Enter sent")
         client.drain_frames(1.0)
+    if args.play:
+        if args.music:
+            script = f'tell application "Music" to play POSIX file "{args.play}"'
+            say(f"starting Music.app playback of {args.play.name}")
+            proc = subprocess.Popen(["osascript", "-e", script],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        else:
+            say(f"starting afplay of {args.play.name}")
+            proc = subprocess.Popen(["afplay", str(args.play)],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        time.sleep(1.0)
+        err = proc.stderr.read() if proc.stderr else ""
+        if err.strip():
+            say(f"player stderr: {err.strip()[:200]}")
     say(f"waiting {args.wait}s for an AVRCP channel / frames")
     deadline = time.time() + args.wait
     while time.time() < deadline:
