@@ -122,10 +122,15 @@
 - [ ] 二进制：`0x42 SPP_GET_ALARM_TIME_SCENE`、`0x43 SPP_SET_ALARM_TIME_SCENE`、`0x51 SPP_SET_ALARM_TIME_GIF`
 - 备注：`0x42` 已探测无差异，需重新确认
 
-### B2 番茄钟
-- [ ] `Tomato/ListCount`、`Tomato/GetList`（设备已在主动推送）
-- [ ] `Tomato/Set`、`Tomato/Start`、`Tomato/FocusAction`、`Tomato/FocusDone`
-- 备注：读取侧几乎零成本
+### B2 番茄钟 — ✅ 功能打通（实验 22）；⚠️ 进入后无法用协议退出
+- [x] `Tomato/GetList`：同步时设备**主动推送** `{FinishFlag:0}` 索要列表
+- [x] `Tomato/ListCount {ListCount}` + `Tomato/SendOneByOne` 写入列表（无 ACK，但生效）
+- [x] **`Tomato/Start {TomatoId}` = 进入番茄钟的开关**（设备推 `BD 2A` = 表盘 ID 2）；只写列表屏幕无变化
+- [x] `Tomato/FocusAction` → 开始倒计时（实测按我们写的 `WorkTime` 生效）；`Tomato/FocusDone` → 回番茄钟主页
+- [x] `Tomato/GetFocusList` 回读 → 无应答
+- [ ] `Tomato/Set` / `Tomato/EditFocus` / `Tomato/DeleteFocus` / `Tomato/ListenVolume` 未测
+- ⚠️ **进入番茄钟后 20 种协议退出尝试全部失败**（含已验证的轮播态/`0x8B` 路径），需**物理按键或断电重启**
+- 脚本：`scripts/test_tomato.py`、`scripts/tomato_exit.py`
 
 ### B3 定时计划
 - [ ] `TimePlan/ListCount`、`TimePlan/GetPlan`（设备已在主动推送）

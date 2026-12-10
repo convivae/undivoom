@@ -842,3 +842,39 @@ python3 scripts/lyric_native.py --lines "第一句|第二句|第三句" --interv
 - A4 的只读回读路径（用户自定义信息、文件 / 字体 / 解码文件信息）**不可用**；
   设备只在 `BD 2B 00` 同步时主动推送数据（实验 12）。
 - 因此 A4 的写入侧（`0x8C` / `0x8D` / `BD 11/12/14/16/17` / `0xB1`）**没有回读可校验**，格式未知，暂缓。
+
+### 22. B2 番茄钟（✅ 功能打通；⚠️ 进入后无法用协议退出）
+
+脚本：`scripts/test_tomato.py --take-over`（两轮）、`scripts/tomato_exit.py`（20 种退出尝试）。
+
+**读取侧**
+
+- 同步（`BD 2B 00`）时设备主动推送 `Tomato/GetList {FinishFlag:0}` —— 设备向客户端**索要**番茄钟列表。
+- `Tomato/GetFocusList {TomatoId:0}` 无应答。
+
+**写入侧（字段取自 App 请求类与实际抓到的连接序列）**
+
+- `Tomato/ListCount {ListCount:N}` + N × `Tomato/SendOneByOne`
+  （`TomatoId` / `TomatoName` / `WorkTime` / `ShortRestTime` / `LongRestTime` / `TimeCyclerType` /
+  `SoundOnOff` / `SoundVolume` / `ImageFileId` / `FinishFlag` …）—— 无 ACK。
+- **`Tomato/Start {TomatoId}`（`TomatoModel.p(int)`）是进入番茄钟的开关**：设备推送 `04 BD 55 2A 02000000`
+  （内部表盘 ID = **2**）并进入番茄钟界面。**只写列表不 `Start`，屏幕毫无变化**（第一轮实测）。
+- `Tomato/FocusAction {TomatoId, StartTime, EndTime, FocusTime}` → **开始倒计时**
+  （实测 1 分钟 = 我们写的 `WorkTime:1`，证明列表写入确实生效）。
+- `Tomato/FocusDone {TomatoId, StartTime}` → 退出倒计时，回到番茄钟主页（显示恢复后第一条的 `25:00` + 「开始」）。
+
+**⚠️ 已知限制：进入番茄钟后无法用协议退回表盘**
+
+`Tomato/Start` 把设备切到内置表盘 ID 2，此后以下 **20 种尝试全部无效**（均无 `BD 2A` 推送）：
+
+| 类别 | 尝试 |
+| --- | --- |
+| 番茄钟域 | `Tomato/Delete`、`Tomato/FocusDone`、`Tomato/Start {TomatoId:0}`（仍推回 ID 2）、`Tomato/Listen {StartFlag:0}`、`Tomato/DevUpdate`、`Tomato/ListCount {ListCount:0}` |
+| 表盘切换 | `Channel/ResetClock` + `SetClockSelectId`、`0x9F` + 同步 + `SetClockSelectId`、完整 36 帧 App 序列 |
+| 模式 / 退出类二进制 | `0x45 CLOCK`、`0x5A`、`0x1A`、`0x6E`、`0x3E`、`0x05 [0]`、`0x8F [02]`、`Draw/ExitSync` |
+| 已验证的状态切换路径 | `Lyric` 图片轮播态 + `0x9F` + 选表盘；`0x8B` 推帧（传输成功、设备 ACK 正常）+ `0x9F` + 选表盘 |
+
+→ **需要物理按键或断电重启才能退出**。自研客户端必须把 `Tomato/Start` 视为「不可逆」操作并在 UI 上提示。
+
+**数据安全**：测试条目 `TomatoId 999001` 已删除；App 原始 2 条番茄钟已通过 `scripts/app_connect_seq.json` 重放恢复
+（主页显示 `25:00` 即第一条 `read`）。
