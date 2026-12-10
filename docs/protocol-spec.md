@@ -108,7 +108,7 @@ MiniToo 像素涂鸦（单帧与多帧）均走此链路，发送后硬件**自�
 | --- | --- | --- | --- |
 | `Channel/SetBrightness` | `Brightness` (`int`) | **Mac 独立脚本实机验证通过** | 极简 `{"Command":"Channel/SetBrightness","Brightness":15}` 即可改硬件亮度，再用 `0x31` 读回确认由 30 → 15 → 35；屏幕明暗变化由用户确认 |
 | `Device/GetStorageStatus` | 无必需业务字段 | **Mac 独立脚本实机验证通过** | 极简 `{"Command":"Device/GetStorageStatus"}` 返回 `04 01 55` + `{"Command":"Device/GetStorageStatus","Full":0}` |
-| `Channel/SetClockSelectId` | `ClockId` (`int`) | **Mac 独立脚本实机验证通过（含肉眼）** | **这是把显示切回表盘的命令。** 极简 `{"Command":"Channel/SetClockSelectId","ClockId":996}` 后设备显示翻页时钟；`1084`（Win00）、`993`（荧光绿）同样生效。**前置条件**：设备需先知道表盘列表（回复设备在 `BD 2B` 同步时推送的 `Channel/DeviceGetMyClock {StartNum,EndNum}`）；列表未登记时对真实 ID 无应答。**从相册轮播态恢复需先发 `0x9F`（`SPP_HOT_PAUSE_FILE_SEND`）**，单独发 `SetClockSelectId` 对轮播态无效。脚本入口：`minitoo.py restore-clock`（`0x9F` → 同步 → 回复列表 → 选表盘） |
+| `Channel/SetClockSelectId` | `ClockId` (`int`) | **Mac 独立脚本实机验证通过（含肉眼）** | **这是把显示切回表盘的命令。** 极简 `{"Command":"Channel/SetClockSelectId","ClockId":996}` 后设备显示翻页时钟；`1084`（Win00）、`993`（荧光绿）同样生效。**前置条件**：设备需先知道表盘列表（回复设备在 `BD 2B` 同步时推送的 `Channel/DeviceGetMyClock {StartNum,EndNum}`）；列表未登记时对真实 ID 无应答。**从相册轮播态恢复需 `0x9F`（`SPP_HOT_PAUSE_FILE_SEND`）+ `SetClockSelectId` 两步**：单独发 `SetClockSelectId` 无效，单独发 `0x9F` 也无效（均已实测）。脚本入口：`minitoo.py restore-clock`（`0x9F` → 同步 → 回复列表 → 选表盘） |
 | `Channel/DeviceGetMyClock` | `ClockList` (`int[]`) | 已发送，设备无应答 | 设备在 `BD 0x2B` 同步时主动推送 `{"Command":"Channel/DeviceGetMyClock","StartNum":1,"EndNum":100}` 索要列表（`MyClockModel.E()`）；脚本回 `ClockList:[1,2,3]` 后未收到应答 |
 | `Channel/ResetClock` | `ClockId` (`int`) | **Mac 独立脚本验证（仅协议层）** | 极简 `{"Command":"Channel/ResetClock","ClockId":996}` 即得到设备推送 `04 BD 55 2A E4 03 00 00`（= 996）；`1084` 同样被接受（`3C 04 00 00`）。**但它只改内部 ID，不切换显示**（对照组实测：发完后屏幕仍是上一个表盘）。不需要 `Token`/`UserId`/`DeviceId`/`DevicePassword`。脚本入口：`minitoo.py clock-reset <id>` |
 | `Channel/SetClockStyle` | `ClockId`, `StyleId` (`int`) | 已发送，**副作用：把设备表盘 ID 置 0** | 发送 `{ClockId:996,StyleId:0}` 后设备推送 `04 BD 55 2A 00000000`；需随后用 `Channel/SetClockSelectId` 恢复显示 |
@@ -140,7 +140,7 @@ MiniToo 像素涂鸦（单帧与多帧）均走此链路，发送后硬件**自�
 | 停止发送 GIF | `0x1A` | 空 | 已发送，无应答、画面未变 | `SPP_STOP_SEND_GIF (26)` |
 | 退出 LED 电影 | `0x6E` | `[0]` / `[1]` | 已发送，无应答、画面未变 | `SPP_DRAWING_CTRL_MOVIE_PLAY (110)`；`u.java:590-593` 在收到该命令时记录“退出LED电影”，`CmdManager.g1(boolean)` 为发送侧 |
 | 停止发送图片 | `0x8F` | `[0x02]` | 已发送，无应答、画面未变 | 原 App `CmdManager.D3()`（“stopSendPicture”）发的就是 `0x8F [02]` |
-| 暂停文件发送 | `0x9F` | 空 | **Mac 实机验证通过（含肉眼）** | `SPP_HOT_PAUSE_FILE_SEND (159)`；**与 `Channel/SetClockSelectId` 组合可把设备从相册轮播态拉回表盘**（单发无效） |
+| 暂停文件发送 | `0x9F` | 空 | **Mac 实机验证通过（含肉眼）** | `SPP_HOT_PAUSE_FILE_SEND (159)`；**与 `Channel/SetClockSelectId` 组合可把设备从相册轮播态拉回表盘**；单发 `0x9F` 或单发 `SetClockSelectId` 均无效 |
 | 重置 I 帧 | `0x3E` | 空 | 已发送，无应答、画面未变 | `SPP_MOVE_RESET_IFRAME (62)` |
 | 盒子模式切到时钟 | `0x45` | `[0,0,0,0,0,0]` | 已发送，无应答、画面未变 | `SPP_SET_BOX_MODE (69)`；`SppProc$LIGHT_MODE.CLOCK = 0`，`CmdManager.t2(CLOCK)` 即该负载 |
 | 切换工作模式（BT） | `0x05` | `[0]` | 已发送，无应答、画面未变 | `SPP_CHANGE_MODE (5)`，`0=BT` |

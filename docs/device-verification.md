@@ -423,7 +423,7 @@ App 连接日志里有 `regionId 86 flag 87`，但**从未出现 `setConnectedFl
 **`0x9F`（`SPP_HOT_PAUSE_FILE_SEND`）+ `Channel/SetClockSelectId {ClockId:<真实ID>}`** —— 实测立即把设备从“图片轮播”切回表盘（`scripts/scan_cycling_combos.py` TEST 01，肉眼确认）。
 
 - 单独发 `Channel/SetClockSelectId` 对轮播态**无效**（已实测）。
-- 单独发 `0x9F` 是否足够**尚未单独验证**（本轮是两步组合一起发）。
+- 单独发 `0x9F` 也**无效**（`scripts/verify_minimal_recipe.py --test pause` 实测）——**两步缺一不可**。
 - 图库 / 无信号态只需 `Channel/SetClockSelectId`（无需 `0x9F`）。
 - 兜底：重放 App 的 36 帧连接序列（`minitoo.py restore-clock --full`），对轮播态有效、对图库/无信号态无效。
 
@@ -436,3 +436,15 @@ python3 scripts/minitoo.py restore-clock --no-pause      # 图库/无信号态�
 python3 scripts/minitoo.py restore-clock --full          # 36 帧连接序列兜底
 python3 scripts/minitoo.py clock-show 996                # 只切表盘（不先发 0x9F）
 ```
+
+### 12.5 最小配方逐步验证（用户执行 + 肉眼观察）
+
+`scripts/verify_minimal_recipe.py`（会先强杀 App 并关闭手机蓝牙，再只发测试命令）：
+
+| 轮次 | 命令 | 结果 |
+| --- | --- | --- |
+| 1 | `--test select`（仅 `Channel/SetClockSelectId {ClockId:996}`） | **无效**，仍为图片轮播 |
+| 2 | `--test pause`（仅 `0x9F`） | **无效**，仍为图片轮播 |
+| 3 | `--test combo`（`0x9F` + `Channel/SetClockSelectId {ClockId:996}`） | **生效**，立即回到翻页时钟 |
+
+**结论：从相册轮播态回到表盘，最小配方 = `0x9F` + `Channel/SetClockSelectId`，两步缺一不可。**
