@@ -69,7 +69,7 @@
 | **自定义表盘 / 用户自定义** | `0x8C`、`0x8D`、`0x8E`、`BD 11/12/14/15/16/17`、`0xB1 SPP_SET_USER_GIF` | ⏸ **只读路径关闭**（实验 21）：`0x8E`、`BD 15`、`BD 28/29/2D/30/37/38/3A`、`0x97`、`0x9B`、`Device/GetFileVersion` 全部无应答；写入侧格式未知且无回读可校验，暂缓 |
 
 ### B. 实用功能
-| **番茄钟** | `Tomato/ListCount`、`Tomato/SendOneByOne`、`Tomato/Start`、`Tomato/FocusAction`、`Tomato/FocusDone`、`Tomato/GetList`、`Tomato/GetFocusList` | ✅ **已打通**（实验 22）：列表写入 + `Tomato/Start` 进入番茄钟（表盘 ID 2）+ 倒计时可控；⚠️ **进入后无法用协议退出**，需物理按键或断电重启 |
+| **番茄钟** | `Tomato/ListCount`、`Tomato/SendOneByOne`、`Tomato/Start`、`Tomato/FocusAction`、`Tomato/FocusDone`、`Tomato/GetList`、`Tomato/GetFocusList` | ✅ **已打通**（实验 22）：列表写入 + `Tomato/Start` 进入番茄钟（表盘 ID 2）+ 倒计时可控；⚠️ **进入后无法用协议退出**（20 种尝试均失败），需按设备实体「返回」键 |
 
 | 功能域 | 候选命令 | 备注 |
 | --- | --- | --- |

@@ -129,7 +129,7 @@
 - [x] `Tomato/FocusAction` → 开始倒计时（实测按我们写的 `WorkTime` 生效）；`Tomato/FocusDone` → 回番茄钟主页
 - [x] `Tomato/GetFocusList` 回读 → 无应答
 - [ ] `Tomato/Set` / `Tomato/EditFocus` / `Tomato/DeleteFocus` / `Tomato/ListenVolume` 未测
-- ⚠️ **进入番茄钟后 20 种协议退出尝试全部失败**（含已验证的轮播态/`0x8B` 路径），需**物理按键或断电重启**
+- ⚠️ **进入番茄钟后 20 种协议退出尝试全部失败**（含已验证的轮播态/`0x8B` 路径）；**实体「返回」键可退出**（用户实测），断电重启为最后手段
 - 脚本：`scripts/test_tomato.py`、`scripts/tomato_exit.py`
 
 ### B3 定时计划
