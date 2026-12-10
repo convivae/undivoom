@@ -88,7 +88,7 @@ try:
         drain(client)
         time.sleep(args.wait)
 
-    for i, bg in enumerate(int(x) for x in args.backgrounds.split(",") if x.strip()), 1):
+    for i, bg in enumerate([int(x) for x in args.backgrounds.split(",") if x.strip()], 1):
         client.send_json({"Command": "Lyric/SetConfig", "Background": bg, "TextEffect": base_fx})
         say(f"TEST {i:02d} Background={bg} TextEffect={base_fx}  <<< watch now")
         drain(client, 1.0)
@@ -99,7 +99,7 @@ try:
     drain(client, 1.0)
     time.sleep(args.wait)
 
-    for i, fx in enumerate(int(x) for x in args.effects.split(",") if x.strip()), 1):
+    for i, fx in enumerate([int(x) for x in args.effects.split(",") if x.strip()], 1):
         client.send_json({"Command": "Lyric/SetConfig", "Background": base_bg, "TextEffect": fx})
         say(f"TEST FX{i:02d} TextEffect={fx}  <<< watch now")
         drain(client, 1.0)
