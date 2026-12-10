@@ -472,3 +472,39 @@ python3 scripts/minitoo.py clock-show 996                # 只切表盘（不先
 - **肉眼确认：动画正常播放**（先出现漏斗状画面，随后是彩色动效画面）。
 
 **结论：`send-anim` 的本地 GIF/视频 → 多帧 `0x8B` 链路实机验证通过。**
+
+## 实验 14：系统配置写入 `Sys/SetConf`（Mac 独立 + 可编程回读）
+
+**会话：`artifacts/evidence/runtime/20261210-132940/sys-config.log`；脚本 `scripts/test_sys_config.py`、`minitoo.py sys-conf`。**
+
+### 14.1 回读通道
+
+`BD 2B 00` 同步后设备推送 `Sys/DevUpdateConf`，可回读 10 个字段：
+`Time24Flag`、`TemperatureMode`、`DateFormat`、`NotificationSound`、`OnOffVolume`、`BluetoothAutoConnect`、`AutoPowerOff`、`LTime`（= `LockScreenTime`）、`SProt`（= `ScreenProtection`）、`Language`。
+MiniToo **不推送** `GyrateAngle` / `MirrorFlag`（与实验 13 的“方向/镜像不支持”一致）。
+
+### 14.2 写入语义：**整份覆盖，缺省字段写 0**
+
+| 测试 | 发送 | 结果 |
+| --- | --- | --- |
+| A | 完整已知配置（10 字段）+ `TemperatureMode=1` | 只有 `TemperatureMode` 0→1，**无连带变化** |
+| B | 单字段 `{"Command":"Sys/SetConf","TemperatureMode":0}` | **其余字段全部被清零**：`Time24Flag` 1→0、`OnOffVolume` 1→0、`BluetoothAutoConnect` 1→0、`LTime` 600→0、`Language` 1→0 |
+| 还原 | 完整已知配置 | 10 个可回读字段与基线完全一致 |
+
+**结论：`Sys/SetConf` 是 FULL REPLACE —— 任何未携带的字段都会被写成 0。**
+安全写法：**先 `BD 2B 00` 读回 + 用完整配置缓存做基线，merge 后整份写入，再回读 diff**。
+
+### 14.3 副作用与修复
+
+- 回读只能看到 10 个字段；`SoundEffectMode`、`WhiteBalanceR/G/B`、`ShowGrid1632`、`TimeZoneName/Value`、`DeviceAutoUpdate`、`Longitude/Latitude`、`LcdImageArray`、`StartupFileId`、`DisableMic` 等**不可回读字段在测试 B 中也被清零**。
+- 修复：从 App 日志里的服务器 `Sys/GetConf` 结果取出 36 字段完整配置（去掉 `CurClockId` / `TimeZoneInfo` / `StartUpClockId` / `StartUpClockOnOff` 这类属于 `Channel/SetConfig` 的字段），整份写回设备（32 字段），随后回读 10 项与基线一致。
+- 完整配置缓存已固化为 `scripts/device_sys_conf.json`（无凭据）。
+
+### 14.4 封装命令
+
+```bash
+python3 scripts/minitoo.py sys-conf                                   # 读回 + 打印完整配置缓存
+python3 scripts/minitoo.py sys-conf --set TemperatureMode=1           # 读回 → merge → 整份写入 → 回读 diff → 更新缓存
+python3 scripts/minitoo.py sys-conf --set Time24Flag=0 --set Language=1
+python3 scripts/minitoo.py sys-conf --no-write --set SoundEffectMode=1  # 只看将要写什么
+```

@@ -341,6 +341,31 @@ def ensure_bridge() -> Path:
     return BRIDGE_BIN
 
 
+# Sys/DevUpdateConf (device -> app push) -> Sys/SetConf (app -> device) field names.
+SYS_PUSH_TO_SET = {
+    "Time24Flag": "Time24Flag",
+    "TemperatureMode": "TemperatureMode",
+    "DateFormat": "DateFormat",
+    "NotificationSound": "NotificationSound",
+    "OnOffVolume": "OnOffVolume",
+    "BluetoothAutoConnect": "BluetoothAutoConnect",
+    "AutoPowerOff": "AutoPowerOff",
+    "LTime": "LockScreenTime",
+    "SProt": "ScreenProtection",
+    "Language": "Language",
+}
+
+
+def read_sys_config(client: "SPPClient") -> dict:
+    """Trigger a device-info sync and return the pushed Sys/DevUpdateConf payload."""
+    client.send_frame(CMD_EXT, bytes([EXT_GET_DEVICE_INFO, 0x00]))
+    for frame in client.drain_frames(2.5):
+        payload = frame.get("json")
+        if isinstance(payload, dict) and payload.get("Command") == "Sys/DevUpdateConf":
+            return payload
+    return {}
+
+
 class SPPClient:
     """Subprocess client wrapping spp_bridge for synchronous & asynchronous MiniToo tests."""
 
@@ -684,6 +709,24 @@ def main() -> None:
     )
     s_anim.add_argument("--stretch", action="store_true", help="Stretch instead of letterboxing to 128x128")
 
+    s_sc = sub.add_parser(
+        "sys-conf",
+        help="Read/modify device system config (Sys/SetConf is a FULL replace)",
+    )
+    s_sc.add_argument(
+        "--set",
+        action="append",
+        default=[],
+        metavar="FIELD=VALUE",
+        help="field to change (repeatable); VALUE is parsed as JSON when possible",
+    )
+    s_sc.add_argument(
+        "--cache",
+        default=str(Path(__file__).resolve().with_name("device_sys_conf.json")),
+        help="full-config cache used as the write base (Sys/SetConf replaces everything)",
+    )
+    s_sc.add_argument("--no-write", action="store_true", help="only show what would be written")
+
     s_raw = sub.add_parser("raw", help="Send raw command: raw <cmd_hex> [payload_hex]")
     s_raw.add_argument("cmd_hex")
     s_raw.add_argument("payload_hex", nargs="?", default="")
@@ -836,6 +879,41 @@ def main() -> None:
             )
             df = build_0x8b_display_file(frames, speed_ms=speed or 100)
             client.send_0x8b_display(df)
+        elif args.cmd == "sys-conf":
+            cache_path = Path(args.cache)
+            cache = json.loads(cache_path.read_text()) if cache_path.exists() else {}
+            current = read_sys_config(client)
+            print(f"device reports: {json.dumps(current, ensure_ascii=False)}")
+            merged = dict(cache)
+            for item in args.set:
+                key, _, raw = item.partition("=")
+                if not key or not _:
+                    raise SystemExit(f"bad --set item: {item!r} (expected FIELD=VALUE)")
+                try:
+                    value = json.loads(raw)
+                except json.JSONDecodeError:
+                    value = raw
+                merged[key] = value
+                print(f"  {key}: {cache.get(key)!r} -> {value!r}")
+            if not args.set or args.no_write:
+                print(f"cached full config ({len(merged)} fields): {json.dumps(merged, ensure_ascii=False)}")
+            else:
+                wire = client.send_json({"Command": "Sys/SetConf", **merged})
+                print(f"-> {wire.hex()} (writing {len(merged)} fields)")
+                time.sleep(1.5)
+                after = read_sys_config(client)
+                print(f"device reports: {json.dumps(after, ensure_ascii=False)}")
+                changed = {
+                    k: (current.get(k), after.get(k))
+                    for k in sorted(set(current) | set(after))
+                    if current.get(k) != after.get(k)
+                }
+                print(f"diff: {json.dumps(changed, ensure_ascii=False)}")
+                for push_name, set_name in SYS_PUSH_TO_SET.items():
+                    if push_name in after:
+                        merged[set_name] = after[push_name]
+                cache_path.write_text(json.dumps(merged, indent=1, ensure_ascii=False) + "\n")
+                print(f"cache updated: {cache_path}")
         elif args.cmd == "raw":
             cmd_byte = int(args.cmd_hex, 16)
             payload = bytes.fromhex(args.payload_hex)
