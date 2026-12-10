@@ -220,13 +220,42 @@
 - **未验证**：设备从未发起重传（`04 8B 55 01 <index:u16LE>`），因此重传实现尚未实机验证。
 - 本地日志：`artifacts/evidence/macos/`（已忽略，不入库）。
 
-## 实验 08：时间同步与表盘切换（Mac 独立）
+## 实验 08：时间同步（Mac 独立）
 
-**状态：协议层已验证（`0x18` 应答成功、`Channel/SetClockSelectId` 后设备推送当前表盘 ID）；画面表现待用户确认。**
+**状态：验证通过。**
 
 - `time`（`0x18`，负载 `[year%100, year/100, month, day, hour, minute, second, weekday]`）：发送本机时间 `2026-12-10 13:15:34 CST`，设备应答 `04 18 55`。
-- `sync`（`BD 2B 00`）：设备推送亮度 `35`、`Sys/DevUpdateConf`（`Time24Flag=1`、`TemperatureMode=0`、`DateFormat=0`、`NotificationSound=0`、`OnOffVolume=1`、`BluetoothAutoConnect=1`、`AutoPowerOff=0`、`LTime=600`、`SProt=0`、`Language=1`；**无 `GyrateAngle`/`MirrorFlag`**）、`Channel/DeviceGetMyClock {StartNum:1, EndNum:100}` 等。
-- `clock-list 1,2,3`（`Channel/DeviceGetMyClock`）：设备无应答。
-- `clock-select 1`（`Channel/SetClockSelectId`）：设备主动推送 `04 BD 55 2A 01000000`（当前表盘 ID = `1`）；单独发送 `BD 2A` 查询则无应答。
-- **待确认**：硬件是否已从自定义图片切换为表盘界面，以及显示时间是否与同步时间一致。
-- **未验证**：可用表盘 ID 集合（设备只向 App 索要列表，ID 来源为服务器 `Channel/MyClockGetList`，离线不可得）；切换回原界面的方式（可用 `0x8B` 自定义图恢复）。
+- **与原 App 字节级对照**：手机 App 连接时也发 `0x18`，且完整字节被其日志打印：
+  `01 0B 00 18 1A 14 0C 0A 0D 1E 27 04 BD 00 02` → 负载 `[26, 20, 12, 10, 13, 30, 39, 4]`，
+  与 `scripts/minitoo.py: build_set_system_time_payload()` 的输出**完全一致**（含 `weekday = 4`）。
+- App 另有一条 JSON 对时路径 `Device/SetUTC`（`Time` + `Utc`）；两者未做交叉验证。
+- 设备没有可直接读回系统时间的命令（`SPP_SET_SYSTEM_TIME` 只有写），时间正确性未做读回验证。
+
+## 实验 09：表盘切换与“回到表盘”（Mac 独立）
+
+**状态：未通过——尚未找到从自定义图回到表盘的独立方法；手机 App 连接时会触发，但触发命令未定位。**
+
+| 尝试 | 结果 |
+| --- | --- |
+| `Channel/SetClockSelectId {ClockId:1}` | 设备主动推送 `04 BD 55 2A 01000000`（当前表盘 ID = `1`）；**画面未变**（仍为自定义图） |
+| `Channel/SetClockSelectId` 用服务器真实 ID（`1084/1081/996/993/862`） | **设备无任何应答**，画面未变 |
+| `Channel/DeviceGetMyClock {ClockList:[1,2,3]}` 或真实 ID 列表 | 设备无应答；**单独发真实 `ClockList` 不会让画面回到表盘** |
+| `0x5A`（`SPP_DRAWING_PAD_EXIT`，原 App 离开涂鸦页时发送） | 无应答，画面未变 |
+| `BD 2A`（查询当前表盘 ID） | 主动查询无应答；仅在 `SetClockSelectId` 后由设备推送 |
+| 息屏 → 亮屏（`BD 2F 00` → `01`） | 读回 `2f00` → `2f01`，肉眼确认息屏/亮屏；**亮起后仍为自定义图** |
+| `0xAF 01`（`SPP_SET_CONNECTED_FLAG`）+ `0x1E`（查询） | 无应答；**随后设备进入息屏状态**（需再发 `screen on` 恢复）。语义未确认，**不再使用** |
+
+**手机原 App 的对照证据（被动日志，`artifacts/evidence/runtime/20261210-132940/app-full.log`）**
+
+- App 连接时回复设备索要的表盘列表：
+  `{"ClockList":[1084,1081,1085,1086,1082,992,862,866,900,995,1018,872,996,993],"Command":"Channel/DeviceGetMyClock"}`
+  （名称来自服务器 `Channel/MyClockGetList`：`1084 Win00`、`1081 Win95`、`1085 蓝屏DOS`、`1086 Y2K界面`、`1082 互动表情`、`992 云图库`、`862 布谷鸟钟`、`866 时间（虚幻引擎）`、`900 瞌睡猫`、`995 童趣时分`、`1018 像素橙黄`、`872 蒙德里安艺术`、`996 翻页时钟`、`993 荧光绿`；服务器 `Sys/GetConf` 报告 `CurClockId = 996`）。
+- App 连接时还发送了 `Device/SetUTC`、`Tomato/ListCount`、`Tomato/SendOneByOne`×2、`TimePlan/ListCount`、`Device/GetFileVersion`、`Device/GetStorageStatus`，以及十余条**仅记录长度**的二进制帧（7/8/9/13/15/16 字节）。
+- App **没有**发送 `Channel/SetClockSelectId`、`0x8B`、`Draw/ExitSync` 或 `0x5A`；**设备在 App 连接后自行显示了表盘**。
+- MiniToo 在原 App 首页**没有表盘入口**（`DiscoverModel` 的 `MiniTooDiscover` 列表：像素涂鸦、AI、番茄钟、相簿、歌词、闹钟、音乐、白噪音、定时开关、游戏、填色游戏等）。
+
+**结论与后续**
+
+- 触发“回到表盘”的命令在 App 连接流程的二进制帧中，仅凭长度无法还原；需蓝牙 HCI 抓包（或逐条排除法，但已有命令出现副作用，不推荐）。
+- 可用表盘 ID 集合来自服务器，离线不可得；`SetClockSelectId` 对真实 ID 无应答，可能需要额外字段或设备内部列表已登记。
+- 已知可靠的恢复手段：重新发送 `0x8B` 自定义图；息屏/亮屏不会丢失自定义图。

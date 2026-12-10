@@ -132,6 +132,9 @@ MiniToo 像素涂鸦（单帧与多帧）均走此链路，发送后硬件**自�
 | 查询当前表盘 ID | `0xBD` | `[0x2A]` | 主动查询无应答；**切换表盘后设备主动推送** | `SPP_SECOND_GET_CLOCK_ID_INFO (42)`；推送帧 `04 BD 55 2A <clockId:u32LE>`（`g.java:723-727`） |
 | 屏幕方向 设置 / 查询 | `0xBD` | `[0x23, dir]` / `[0x23, 0xFF]` | **查询无应答（疑似不支持）** | `SPP_SECOND_SET_SCREEN_DIR_CFG (35)`；`CmdManager.a3(dir)` / `l0()`；取值 `0..3` 对应 App 四个选项（`LightSettingsFragment.H2()`），角度语义未验证 |
 | 屏幕镜像 设置 / 查询 | `0xBD` | `[0x24, 0\|1]` / `[0x24, 0xFF]` | **查询无应答（疑似不支持）** | `SPP_SECOND_SET_SCREEN_MIRROR_CFG (36)`；`CmdManager.b3(byte)` / `m0()` |
+| 退出涂鸦 / 自定义显示 | `0x5A` | 空 | 已发送，无应答、画面未变 | `SPP_DRAWING_PAD_EXIT (90)`；原 App 离开像素涂鸦页时发送（`DesignSendModel.setDrawingPadExit()` → `CmdManager.j2()`） |
+| 设置 / 查询连接标志 | `0xAF` / `0x1E` | `[0\|1]` / 空 | **无应答；`0xAF 01` 后设备进入息屏** | `SPP_SET_CONNECTED_FLAG (175)` / `SPP_GET_CONNECTED_FLAG (30)`；原 App 连接成功后发 `0xAF 01`（`u.java:64-70`）。副作用未确认，**暂不使用** |
+| 息屏 / 亮屏（补记） | `0xBD` | `[0x2F, 0\|1]` | **Mac 实机验证通过（含肉眼）** | 读回 `2f00` → `2f01`；亮起后仍显示自定义图 |
 
 ### 4.3 设备主动推送的 JSON（`BD 0x2B` 同步触发）
 
