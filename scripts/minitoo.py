@@ -702,6 +702,17 @@ def main() -> None:
     )
     s_cr.add_argument("clock_id", type=int)
 
+    s_rc = sub.add_parser(
+        "restore-clock",
+        help="Replay the original app's connect sequence (leaves slideshow/gallery mode)",
+    )
+    s_rc.add_argument(
+        "--seq",
+        default=str(Path(__file__).resolve().with_name("app_connect_seq.json")),
+        help="Frame list to replay (default: scripts/app_connect_seq.json)",
+    )
+    s_rc.add_argument("--gap", type=float, default=0.06, help="Delay between frames in seconds")
+
     s_time = sub.add_parser("time", help="Sync the device clock (0x18); default: this Mac's local time")
     s_time.add_argument("datetime", nargs="?", default=None, help="YYYY-MM-DD HH:MM:SS (local)")
 
@@ -820,6 +831,14 @@ def main() -> None:
             wire = client.send_json({"Command": "Channel/SetClockSelectId", "ClockId": args.clock_id})
             print(f"-> {wire.hex()}")
             print_frames(client.drain_frames(1.5))
+        elif args.cmd == "restore-clock":
+            frames = json.loads(Path(args.seq).read_text())
+            print(f"replaying {len(frames)} frames from {args.seq}")
+            for i, entry in enumerate(frames, 1):
+                wire = client.send_frame(entry["cmd"], bytes.fromhex(entry["payload"]))
+                print(f"[{i}/{len(frames)}] -> {wire.hex()}")
+                time.sleep(args.gap)
+            print_frames(client.drain_frames(2.5))
         elif args.cmd == "clock-list":
             ids = [int(x) for x in args.clock_ids.split(",") if x.strip()]
             wire = client.send_json({"Command": "Channel/DeviceGetMyClock", "ClockList": ids})
