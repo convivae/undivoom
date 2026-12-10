@@ -81,13 +81,15 @@
 - [ ] 备选：用最小音量做真实音乐播放（A2DP 推流）验证设备端歌词解析
 - 脚本：`scripts/test_lyric.py`、`scripts/test_text_channels.py`、`scripts/test_led_word.py`
 
-### A2 灯光 / 氛围灯
-- [ ] `Channel/GetAmbientLight`、`Channel/GetRGBInfo` 回读
-- [ ] `Channel/SetAmbientLight`、`Channel/SetRGBInfo` 写入 + 肉眼
-- [ ] `Sys/SetLightFront` / `Sys/SetLightBack` / `Sys/SetLightColor` / `Sys/SetLogo`
-- [ ] 二进制：`0x44 SPP_SET_BOX_COLOR`、`0x45 SPP_SET_BOX_MODE`、`0x46 SPP_GET_BOX_MODE`、`0x49 SPP_SET_MUL_BOX_COLOR`、`0x24 SPP_SYSTEM_TRY_COLOR`
-- 验证方式：肉眼（`0x46` 已探测无差异，需重新确认）
-- 风险：低；每步测完立即恢复原值
+### A2 灯光 / 氛围灯 — ❌ 设备不支持（实验 19）
+- [x] `Channel/GetAmbientLight`、`Channel/GetRGBInfo` 回读 → **无应答**
+- [x] `Channel/SetAmbientLight`、`Channel/SetRGBInfo` 写入 + 肉眼 → **无应答、无变化**
+- [x] `Sys/SetLightFront` / `Sys/SetLightBack`（`Brightness:100`）→ **无应答、无变化**
+- [x] `0x24 SPP_SYSTEM_TRY_COLOR`（红/蓝）、`0x45 SPP_SET_BOX_MODE`（COLOR_LIGHT / SPECIAL_LIGHT / TEMPRETURE / SOUND_LIGHT / MUSIC）→ **全部无应答、无变化**
+- [x] `0x46 SPP_GET_BOX_MODE` 复核 → 无应答
+- 未测：`0x44` / `0x49`（需 PixelBean 编码，属灯光矩阵类设备）；`Sys/SetLightColor`（App 内只有常量、无请求类）；`Sys/SetLogo`（开机画面/音乐，非灯光）
+- 验证方式：肉眼（`scripts/scan_lighting.py --take-over`，11 步）
+- 结论：MiniToo **无氛围灯硬件**，A2 关闭；扫描末尾 `restore-clock` 成功从歌词背景页恢复到翻页时钟
 
 ### A3 文字 / 滚动字幕
 - [ ] `Sys/GetPixelStyleList` 回读

@@ -774,3 +774,32 @@ python3 scripts/lyric_native.py --lines "第一句|第二句|第三句" --interv
 - 换行时机 = 切歌时机；切歌空档未精确测量
 - 设备需处于歌词模式（`Lyric/Enter` / App）；**Mac 侧不可用**（macOS 不作 AVRCP Target）
 - 不依赖手机的回退仍是 `scripts/lyric_show.py`（渲染帧 + `0x8B`）
+
+### 19. A2 灯光 / 氛围灯扫描（❌ 全部无应答、无可见变化）
+
+脚本：`scripts/scan_lighting.py --take-over`（11 步，全部有 App 源码依据；字段名取自
+`WifiChannelSetAmbientLightRequest` / `WifiChannelSetRGBInfoRequest` / `SysSetLightFrontRequest` / `SysSetLightBackRequest`，
+`0x45` 模式值取自 `SppProc$LIGHT_MODE`）。
+
+| # | 命令 | 负载 | 设备应答 | 肉眼 |
+| --- | --- | --- | --- | --- |
+| 1 | `Channel/SetAmbientLight` | `Brightness:100`, `Color:#FF0000`, `ColorCycle:0`, `EqOnOff:0`, `SelectEffect:0` | 无 | 无变化 |
+| 2 | `Channel/SetRGBInfo` | `OnOff:1`, `Brightness:100`, `Color:#00FF00`, `ColorCycle:0`, `KeyOnOff:0`, `SelectLightIndex:0` | 无 | 无变化 |
+| 3 | `Sys/SetLightFront` | `Brightness:100` | 无 | 无变化 |
+| 4 | `Sys/SetLightBack` | `Brightness:100` | 无 | 无变化 |
+| 5 | `0x24 SPP_SYSTEM_TRY_COLOR` | `[255,0,0]` | 无 | 无变化 |
+| 6 | `0x24 SPP_SYSTEM_TRY_COLOR` | `[0,0,255]` | 无 | 无变化 |
+| 7 | `0x45 SPP_SET_BOX_MODE` | `COLOR_LIGHT(2)` + `[255,0,0,100,0]` | 无 | 无变化 |
+| 8 | `0x45` | `SPECIAL_LIGHT(3)` + `[0]` | 无 | 无变化 |
+| 9 | `0x45` | `TEMPRETURE(1)` + 5×0 | 无 | 无变化 |
+| 10 | `0x45` | `SOUND_LIGHT(4)` + 5×0 | 无 | 无变化 |
+| 11 | `0x45` | `MUSIC(6)` + 5×0 | 无 | 无变化 |
+
+**结论**
+
+- MiniToo **没有氛围灯 / 灯光硬件**：写入与回读（`Channel/GetAmbientLight`、`Channel/GetRGBInfo`、`0x46`）全部无应答，
+  与 `Sys/DevUpdateConf` 不含任何灯光字段一致。
+- `0x45 SPP_SET_BOX_MODE` 的五个灯光模式在 MiniToo 上均无效（只有 `CLOCK(0)` 语义与现有恢复配方重合）。
+- `0x44 SPP_SET_BOX_COLOR` / `0x49 SPP_SET_MUL_BOX_COLOR` 需要 PixelBean 编码且属于灯光矩阵类设备，未测。
+- `Sys/SetLightColor` 在 App 中只有命令常量、**无请求类**（实际未使用）；`Sys/SetLogo` 是开机画面/音乐（`StartupFileId`/`StartupMusicId`），不属于灯光，未测。
+- 扫描结束后 `restore-clock` 成功把设备从**歌词背景页**拉回**翻页时钟**（顺带再次验证恢复配方）。
