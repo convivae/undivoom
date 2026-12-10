@@ -38,6 +38,7 @@ CMD_GET_BOX_MODE = 0x46
 CMD_SET_SYSTEM_BRIGHT = 0x74
 CMD_NEW_GIF_2020 = 0x8B
 CMD_LOCAL_PICTURE = 0x8F
+CMD_HOT_PAUSE_FILE_SEND = 0x9F
 CMD_EXT = 0xBD
 
 EXT_SET_GIF_TYPE = 0x13
@@ -720,14 +721,30 @@ def main() -> None:
 
     s_rc = sub.add_parser(
         "restore-clock",
-        help="Replay the original app's connect sequence (leaves slideshow/gallery mode)",
+        help="Leave slideshow/gallery mode and show a clock face",
+    )
+    s_rc.add_argument("--clock-id", type=int, default=996, help="clock face to show")
+    s_rc.add_argument(
+        "--clock-list",
+        default=str(Path(__file__).resolve().with_name("clock_list.json")),
+        help="JSON array of known clock ids to register first",
+    )
+    s_rc.add_argument(
+        "--full",
+        action="store_true",
+        help="replay the full 36-frame app connect sequence instead of the minimal recipe",
+    )
+    s_rc.add_argument(
+        "--no-pause",
+        action="store_true",
+        help="skip the 0x9F hot-pause-file-send step (needed for album slideshow state)",
     )
     s_rc.add_argument(
         "--seq",
         default=str(Path(__file__).resolve().with_name("app_connect_seq.json")),
-        help="Frame list to replay (default: scripts/app_connect_seq.json)",
+        help="frame list used by --full",
     )
-    s_rc.add_argument("--gap", type=float, default=0.06, help="Delay between frames in seconds")
+    s_rc.add_argument("--gap", type=float, default=0.06, help="delay between frames in --full mode")
 
     s_time = sub.add_parser("time", help="Sync the device clock (0x18); default: this Mac's local time")
     s_time.add_argument("datetime", nargs="?", default=None, help="YYYY-MM-DD HH:MM:SS (local)")
@@ -869,13 +886,37 @@ def main() -> None:
             print(f"-> {wire.hex()}")
             print_frames(client.drain_frames(1.5))
         elif args.cmd == "restore-clock":
-            frames = json.loads(Path(args.seq).read_text())
-            print(f"replaying {len(frames)} frames from {args.seq}")
-            for i, entry in enumerate(frames, 1):
-                wire = client.send_frame(entry["cmd"], bytes.fromhex(entry["payload"]))
-                print(f"[{i}/{len(frames)}] -> {wire.hex()}")
-                time.sleep(args.gap)
-            print_frames(client.drain_frames(2.5))
+            if args.full:
+                frames = json.loads(Path(args.seq).read_text())
+                print(f"replaying {len(frames)} frames from {args.seq}")
+                for i, entry in enumerate(frames, 1):
+                    wire = client.send_frame(entry["cmd"], bytes.fromhex(entry["payload"]))
+                    print(f"[{i}/{len(frames)}] -> {wire.hex()}")
+                    time.sleep(args.gap)
+                print_frames(client.drain_frames(2.5))
+            else:
+                ids = json.loads(Path(args.clock_list).read_text())
+                if not args.no_pause:
+                    wire = client.send_frame(CMD_HOT_PAUSE_FILE_SEND, b"")
+                    print(f"-> {wire.hex()} (0x9F hot pause file send)")
+                    print_frames(client.drain_frames(0.6))
+                client.send_frame(CMD_EXT, bytes([EXT_GET_DEVICE_INFO, 0x00]))
+                frames = client.drain_frames(2.0)
+                print_frames(frames)
+                if any(
+                    (f.get("json") or {}).get("Command") == "Channel/DeviceGetMyClock"
+                    for f in frames
+                ):
+                    wire = client.send_json(
+                        {"Command": "Channel/DeviceGetMyClock", "ClockList": ids}
+                    )
+                    print(f"-> {wire.hex()} (registering {len(ids)} clock ids)")
+                    print_frames(client.drain_frames(1.0))
+                wire = client.send_json(
+                    {"Command": "Channel/SetClockSelectId", "ClockId": args.clock_id}
+                )
+                print(f"-> {wire.hex()}")
+                print_frames(client.drain_frames(1.5))
         elif args.cmd == "clock-list":
             ids = [int(x) for x in args.clock_ids.split(",") if x.strip()]
             wire = client.send_json({"Command": "Channel/DeviceGetMyClock", "ClockList": ids})

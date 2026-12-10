@@ -417,3 +417,22 @@ App 连接日志里有 `regionId 86 flag 87`，但**从未出现 `setConnectedFl
 - `scripts/scan_single_frames.py`：逐帧单发扫描（可 `--only`、`--settle`、`--wait`、`--no-restore`）。
 - `scripts/scan_clock_restore.py`：候选命令扫描（6 条）。
 - `scripts/confirm_clock_restore.py`：确认扫描（`SetClockSelectId` ×3 + `ResetClock` 对照）。
+
+### 12.4 最小恢复配方（相册轮播态）
+
+**`0x9F`（`SPP_HOT_PAUSE_FILE_SEND`）+ `Channel/SetClockSelectId {ClockId:<真实ID>}`** —— 实测立即把设备从“图片轮播”切回表盘（`scripts/scan_cycling_combos.py` TEST 01，肉眼确认）。
+
+- 单独发 `Channel/SetClockSelectId` 对轮播态**无效**（已实测）。
+- 单独发 `0x9F` 是否足够**尚未单独验证**（本轮是两步组合一起发）。
+- 图库 / 无信号态只需 `Channel/SetClockSelectId`（无需 `0x9F`）。
+- 兜底：重放 App 的 36 帧连接序列（`minitoo.py restore-clock --full`），对轮播态有效、对图库/无信号态无效。
+
+封装命令：
+
+```bash
+python3 scripts/minitoo.py restore-clock                 # 最小配方：0x9F → 同步 → 回复表盘列表 → SetClockSelectId 996
+python3 scripts/minitoo.py restore-clock --clock-id 1084 # 换成 Win00
+python3 scripts/minitoo.py restore-clock --no-pause      # 图库/无信号态（跳过 0x9F）
+python3 scripts/minitoo.py restore-clock --full          # 36 帧连接序列兜底
+python3 scripts/minitoo.py clock-show 996                # 只切表盘（不先发 0x9F）
+```
