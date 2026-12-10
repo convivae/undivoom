@@ -168,3 +168,26 @@ MiniToo 像素涂鸦（单帧与多帧）均走此链路，发送后硬件**自�
 `Sys/GetConf` 在原 App 中是**服务器**接口（`SysConfigModel.f()` 用设备推送的 `Sys/DevUpdateConf` 覆盖服务器返回的同名字段），自研客户端应直接读取设备推送的 `Sys/DevUpdateConf`。
 
 另观察到周期性 `04 F7 55 4E 6F 62 02 1E 84 45 00` 帧（`ack_cmd = 0xF7`，负载含 ASCII `Nob`）；语义未分析，暂不处理。
+
+### 4.4 原生歌词文本通道（AVRCP 元数据，实验 18 / 18.6）
+
+歌词**文本不经过 SPP**，也不经过 Divoom App：设备是 **AVRCP Controller**，音频源（手机）是 **AVRCP Target**，
+设备用 `GetElementAttributes`（PDU `0x31`）向音频源索要元数据，音频源用 PDU `0x20` 应答。
+
+| 属性 ID | 含义 | 设备用途 |
+| --- | --- | --- |
+| 1 | Title | **当前歌词行**（设备把它当歌词显示） |
+| 2 | Artist | 真实歌名 + 歌手 |
+| 3 | Album | 专辑 |
+| 4 / 5 | Track / TotalTracks | 曲目序号 |
+| 6 | Genre | 流派 |
+| 7 | PlayingTime | 播放位置（毫秒） |
+
+**驱动方式（已实机验证）**：把歌词行写进音频文件的 `title` 标签、歌名写进 `artist` 标签，
+用手机音乐 App（QQ 音乐）播放该文件，设备即显示该歌词行；切换文件则文字随之变化。
+
+**约束**：
+- 需存在 **A2DP 音频会话**，设备才会建立 AVRCP 链路
+- **macOS 不作为 AVRCP Target 应答该设备**（Music.app / Mac 版 QQ 音乐均无文字），原生注入只能在手机侧完成
+- 设备同一时间只接受一路蓝牙连接（Mac 与手机需交接，`scripts/bin/bt_disconnect`）
+- 不依赖手机的回退：`scripts/lyric_show.py`（渲染 128×128 帧 + `0x8B`）

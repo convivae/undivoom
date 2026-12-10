@@ -43,10 +43,11 @@
 
 ## A. 高可见价值
 
-### A1 歌词显示 `Lyric/*` — ✅ 已完成（实验 16 + 17 + 帧渲染方案）
+### A1 歌词显示 `Lyric/*` — ✅ 已完成（实验 16 + 17 + 18，原生注入已打通）
 
-> 设备原生歌词渲染的**真实通道仍未确定**：App 侧无歌词文本解析，所有文字通道在 MiniToo 上都不渲染。
-> 当前可用方案是「渲染成帧 + `0x8B`」。下一步：抓 App 真实显示歌词时的 HCI 流量对照（实验 18）。
+> 歌词**文本**通道已确定：AVRCP Target 的 **Title 属性**（实验 18）。
+> **原生注入已实机验证**（实验 18.6）：伪造音频文件的 `title` 标签 → 手机 QQ 音乐播放 → 设备显示文字，且随文件切换变化。
+> Mac 侧不可行（macOS 不作为 AVRCP Target 应答该设备）；`scripts/lyric_show.py` 画帧方案作为不依赖手机的回退。
 - [x] 提取 App 真实下发的载荷（`Lyric/Enter` → `Lyric/GetConfig` → 多次 `Lyric/SetConfig`）
 - [x] `Lyric/GetConfig` 回读成功（`Background` / `TextEffect`）
 - [x] `Lyric/Enter` + `Lyric/SetConfig{Background}` 背景切换**肉眼确认**
@@ -64,13 +65,16 @@
       手机音乐 App 把「当前歌词行」放进 **Title 属性**、真实歌名放进 Artist 属性；设备是 Controller，手机是 Target。
       酷我只给歌名、QQ 音乐给逐行歌词 —— 与用户实测一致。Divoom App 不参与。
 - [x] 写了 Mac 侧 L2CAP/AVRCP 桥（`scripts/avrcp_target.swift` + `scripts/test_avrcp.py`）
-- [ ] **原生歌词注入在 Mac 侧当前不可行**（实验 18.5）：
+- [x] **Mac 侧原生注入判定不可行**（实验 18.5）：
       - 设备只在有 **A2DP 音频会话**时才主动建立 AVRCP 链路；纯 SPP + 歌词模式下 25 秒内不连
       - Mac 主动 `openL2CAPChannelSync` 一律失败（`0xE00002BC`，含已知可用的 PSM `0x0003`，与 PSM 无关）
-- [ ] 可选路线（需用户决定）：
-      - (a) 让 Mac 建立 A2DP 会话（最小音量/静音）触发设备连 AVRCP，再观察 macOS 自带 AVRCP Target 的元数据能否被我们影响
-      - (b) 在 rooted 手机上写 AVRCP Target（Android 10+ `listenUsingL2capChannel`），但系统自身占用 PSM 0x0017，可能冲突
-      - (c) 维持现状：`scripts/lyric_show.py` 渲染帧 + `0x8B`（已实机验证）
+      - 把 Mac 音频输出切到设备后，用 Music.app 播放伪造文件、以及 Mac 版 QQ 音乐放歌，设备**只有背景、没有文字**
+        → macOS 不作为 AVRCP Target 应答该设备（工具：`scripts/set_audio_output.swift`、`scripts/test_lyric_native.py`）
+- [x] **原生歌词注入成功（手机侧，实验 18.6，用户肉眼确认）**：
+      伪造数字静音 m4a 的 `title`/`artist` 标签 → `adb push` → 手机 QQ 音乐播放 → 设备**显示文字且随文件切换变化**
+      - 交接工具：`scripts/bt_disconnect.swift`（设备同一时间只接受一路连接）
+- [ ] **原生歌词播放器**：按 `.lrc` 时间轴生成静音文件序列并顺序播放（每行只需几十字节 AVRCP 属性，远小于 `0x8B` 画帧）
+- [ ] 扫描 `Background` 全取值区间，绘制“歌词背景 / 图片轮播”映射表
 - [ ] 备选：用最小音量做真实音乐播放（A2DP 推流）验证设备端歌词解析
 - 脚本：`scripts/test_lyric.py`、`scripts/test_text_channels.py`、`scripts/test_led_word.py`
 

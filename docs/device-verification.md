@@ -705,4 +705,42 @@ SDP 响应显示设备广播：`0x1101` SPP、`0x110B` Audio Sink、`0x110D` AVD
 - macOS 的 IOBluetooth 允许**注册**入站 L2CAP（`LISTENING psm=0x17` 成功），但设备只在**有 A2DP 音频会话**时才主动建立 AVRCP 链路
   （抓包中 AVRCP 与 A2DP 同时存在）；纯 SPP + 歌词模式下设备不会连过来。
 - Mac 主动打开 L2CAP 在本场景一律失败（含已知可用的 RFCOMM PSM `0x0003`），暂未找到原因。
-- 因此**设备原生歌词注入在 Mac 侧当前不可行**；`scripts/lyric_show.py`（渲染帧 + `0x8B`）仍是可用方案。
+- 因此**设备原生歌词注入在 Mac 侧不可行**；`scripts/lyric_show.py`（渲染帧 + `0x8B`）仍是不依赖手机的回退方案。
+
+### 18.6 原生歌词注入（✅ 成功，手机侧）
+
+**思路**：设备从 AVRCP 的 **Title 属性**取「当前歌词行」（18.3）。那么**伪造音频文件的 Title 标签**就能直接驱动设备原生歌词渲染，
+全程不需要 Divoom App 参与歌词传输。
+
+**做法**
+
+1. 生成**数字静音** m4a（不出声），标签即歌词：
+
+   ```bash
+   ffmpeg -f lavfi -i anullsrc=r=44100:cl=stereo -t 12 \
+     -metadata title="测试歌词第1行" -metadata artist="测试歌名-BEYOND" -c:a aac line1.m4a
+   ```
+
+2. `adb push` 到手机 `/sdcard/Music/lyric-test/`；MediaStore 自动索引
+   （实测 `content://media/external/audio/media` 中 `_id=124/125/126`，`title`/`artist` 均正确）
+3. **设备同一时间只接受一路连接**：先 `scripts/bin/bt_disconnect MiniToo` 让 Mac 断开，
+   再由手机连接（实测由 Divoom App 拉起，A2DP `STATE_CONNECTED`）
+4. 手机用 **QQ 音乐**播放该文件
+
+**结果（用户肉眼确认）**
+
+- 设备**显示文字**，切换到下一个文件时**文字随之变化**
+- 与 18.3 的属性映射一致：Title = 歌词行，Artist = 歌名
+
+**结论**
+
+- 设备原生歌词渲染**可被任意文本驱动**：每行歌词只需几十字节的 AVRCP 属性，
+  远小于 `0x8B` 画整帧（单帧 Zstd 约 1.6 KB～数十 KB）
+- 歌词**模式**仍由 `Lyric/Enter` / App 打开；歌词**文本**完全由 AVRCP 元数据决定
+
+**限制**
+
+- **必须用手机**（AVRCP Target）。macOS 不作为 AVRCP Target 应答该设备：
+  Mac 侧用 Music.app 播放伪造文件、以及 Mac 版 QQ 音乐放歌，设备都**只有背景、没有文字**
+- 依赖音乐 App 读取并上报文件标签（QQ 音乐实测可用）
+- Mac 与手机需交接连接（`scripts/bin/bt_disconnect`）
