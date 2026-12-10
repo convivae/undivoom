@@ -581,7 +581,7 @@ python3 scripts/minitoo.py sys-conf --no-write --set SoundEffectMode=1  # 只看
 
 只有 `Lyric/Enter` 会切到歌词背景（与实验 16 一致），其余全部无效果。
 
-### 17.3 待测：LED 文字子系统（`0x86` / `0x87`）
+### 17.3 LED 文字子系统（`0x86` / `0x87`）：同样不渲染
 
 源码 `CmdManager` 里另有一套文字渲染命令，尚未验证：
 
@@ -595,6 +595,29 @@ python3 scripts/minitoo.py sys-conf --no-write --set SoundEffectMode=1  # 只看
 | `0x87` | `[5, r, g, b]` | 文字颜色 |
 
 脚本：`scripts/test_led_word.py`（编码已核对：`HELLO` → `01 05 4800 4500 4c00 4c00 4f00`；`歌词` → `01 02 4c6b cd8b`）。
+
+**实测结果（肉眼）：`0x86` 文字、`0x87` 字号/颜色/效果、`0x86 [0,1]` 模式、`Led/SetText` 全部无任何文字**；
+只有 `Lyric/Enter` 会切到歌词背景。→ **MiniToo 不支持任何文字通道**（这些命令面向 32/64 点阵机型）。
+
+### 17.5 结论与替代方案
+
+**MiniToo 上显示文字的唯一可行路径 = 把文字渲染成 128×128 帧，走已验证的 `0x8B` 动画通道。**
+已实现：
+
+- `scripts/text_render.swift` → `scripts/bin/text_render`：CoreGraphics + CoreText 文字渲染（无第三方依赖；
+  AppKit 版本在 CLI 下会卡住等 window server，故改用 CoreText）。支持自动换行、水平/垂直居中、
+  字号/前景色/背景色/字体。**方向已自检**：`T` 宽横在顶、`L` 竖笔在左 → 未上下翻转、未左右镜像。
+- `scripts/lyric_show.py`：把文本行或 `.lrc` 文件渲染成帧并按时间轴重复，生成 `0x8B` 显示文件下发。
+
+```bash
+python3 scripts/lyric_show.py --lines "第一句歌词|第二句歌词|Hello World"
+python3 scripts/lyric_show.py --lrc song.lrc --speed 500
+python3 scripts/lyric_show.py --lines "HELLO" --size 28 --color FF0000 --no-restore
+python3 scripts/lyric_show.py --lines "测试" --dry-run   # 只渲染不下发
+```
+
+离线自检：`--lines` 3 行 → 6 帧 / 500 ms / 2921 字节，头部 `25 06 01f4 08 08`；
+`--lrc` 3 行（0 / 2.5 / 5.0 s）→ 16 帧 / 500 ms / 3328 字节，头部 `25 10 01f4 08 08`。
 
 ### 17.4 设备音乐源现状
 

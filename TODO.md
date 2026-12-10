@@ -52,8 +52,11 @@
 - [x] 确认 App 侧无任何歌词文本解析/推送 → 歌词文字来自设备端音乐
 - [x] 确认设备无本地音乐源（`0x07` 返回空列表）
 - [ ] 扫描 `Background` 全取值区间，绘制“歌词背景 / 图片轮播”映射表
-- [ ] **LED 文字子系统 `0x86`/`0x87` 待验证**（`scripts/test_led_word.py`）——若可用，歌词可按行推送文本实现
-- [ ] 若 `0x86` 也不渲染：改用「歌词渲染成 128×128 帧 → `0x8B` 播放」实现
+- [x] LED 文字子系统 `0x86`/`0x87`、`Led/SetText` **同样不渲染**（实验 17.3）
+- [x] **替代方案已实现**：文字渲染成 128×128 帧 → `0x8B` 播放
+  - `scripts/text_render.swift`（CoreText 渲染器，方向/居中/换行已自检）
+  - `scripts/lyric_show.py`（支持 `--lines` / `--lrc`，按时间轴重复帧）
+- [ ] **实机验证 `lyric_show.py`**（待用户肉眼确认文字显示效果）
 - [ ] 备选：用最小音量做真实音乐播放（A2DP 推流）验证设备端歌词解析
 - 脚本：`scripts/test_lyric.py`、`scripts/test_text_channels.py`、`scripts/test_led_word.py`
 
