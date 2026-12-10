@@ -65,8 +65,8 @@
 | --- | --- | --- |
 | **歌词显示** | `Lyric/Enter`、`Lyric/GetConfig`、`Lyric/SetConfig` | ✅ **已验证**：背景切换可见；`GetConfig` 可回读；`Background=20` 切到图片轮播。歌词**文本**走 **AVRCP Title 属性**（非 SPP）；**已实机验证可注入**：伪造音频文件标签 + 手机 QQ 音乐播放，设备显示文字且随文件切换变化。Mac 侧不可行（macOS 不作 AVRCP Target）。**播放器已实现**：`scripts/lyric_native.py --lrc song.lrc` 生成「每行一个静音文件」的播放列表，手机 QQ 音乐顺序播放即显示原生歌词（实验 18.7 已肉眼确认）；回退方案 `scripts/lyric_show.py`（渲染帧 + `0x8B`） |
 | **灯光 / 氛围灯** | `Sys/SetLightFront`、`Sys/SetLightBack`、`Sys/SetLightColor`、`Sys/SetLogo`、`Channel/SetAmbientLight`、`Channel/GetAmbientLight`、`Channel/SetRGBInfo`、`Channel/GetRGBInfo`、`0x44`、`0x45`、`0x46`、`0x49`、`0x24` | ❌ **设备不支持**（实验 19）：写入与回读全部无应答、11 步肉眼均无变化；MiniToo 无氛围灯硬件 |
-| **文字 / 滚动字幕** | `Sys/SetText`、`Sys/SetTextDirection`、`Sys/SetPixelStyle`、`Sys/GetPixelStyleList`、`0x35 SPP_SCROLL`、`0x86 SPP_SEND_LED_WORD_CMD`、`0x87` | 屏幕可见 |
-| **自定义表盘 / 用户自定义** | `0x8C SPP_APP_NEW_USER_DEFINE2020`、`0x8D`、`0x8E`、`BD 11/12/14/15/16/17`、`0xB1 SPP_SET_USER_GIF` | 与已掌握的 `0x8B` 互补 |
+| **文字 / 滚动字幕** | `Sys/SetText`、`Sys/SetTextDirection`、`Sys/SetPixelStyle`、`Sys/GetPixelStyleList`、`0x35 SPP_SCROLL`、`0x86`、`0x87`、`Danmaku/*`、`Voice/SendText`、`Led/SetText` | ❌ **无直接文字通道**（实验 17.2/17.3 + 20）：全部无应答；仅 `Sys/SetPixelStyle` 有可见效果（短暂显示设备已保存的样式图片后恢复，无法指定图片）。文字需渲染成帧走 `0x8B` 或走 AVRCP 原生歌词 |
+| **自定义表盘 / 用户自定义** | `0x8C`、`0x8D`、`0x8E`、`BD 11/12/14/15/16/17`、`0xB1 SPP_SET_USER_GIF` | ⏸ **只读路径关闭**（实验 21）：`0x8E`、`BD 15`、`BD 28/29/2D/30/37/38/3A`、`0x97`、`0x9B`、`Device/GetFileVersion` 全部无应答；写入侧格式未知且无回读可校验，暂缓 |
 
 ### B. 实用功能
 

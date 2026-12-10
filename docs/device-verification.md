@@ -803,3 +803,42 @@ python3 scripts/lyric_native.py --lines "第一句|第二句|第三句" --interv
 - `0x44 SPP_SET_BOX_COLOR` / `0x49 SPP_SET_MUL_BOX_COLOR` 需要 PixelBean 编码且属于灯光矩阵类设备，未测。
 - `Sys/SetLightColor` 在 App 中只有命令常量、**无请求类**（实际未使用）；`Sys/SetLogo` 是开机画面/音乐（`StartupFileId`/`StartupMusicId`），不属于灯光，未测。
 - 扫描结束后 `restore-clock` 成功把设备从**歌词背景页**拉回**翻页时钟**（顺带再次验证恢复配方）。
+
+### 20. A3 文字 / 滚动字幕扫描（❌ 无直接文字通道；`Sys/SetPixelStyle` 有可见效果）
+
+脚本：`scripts/scan_text.py --take-over`（10 步）。**全部 10 步无任何协议应答**（日志 `text-scan.log`）。
+
+| # | 命令 | 肉眼 |
+| --- | --- | --- |
+| 1 | `Sys/GetPixelStyleList` | 无变化 |
+| 2 | `Channel/GetOnOff` | 无变化 |
+| 3 | `Channel/GetNightView` | 无变化 |
+| 4 | `Sys/SetPixelStyle {StyleId:1, StylePixelImageId:""}` | **短暂显示设备已保存的图片，随后立即退回翻页时钟** |
+| 5 | `Sys/SetPixelStyle {StyleId:2, StylePixelImageId:""}` | 同上 |
+| 6 | `Sys/SetText {StartupText:"测试文字"}` | 无变化 |
+| 7 | `Sys/SetTextDirection {TextDirection:1}` | 无变化 |
+| 8–10 | `0x35 SPP_SCROLL [0, mode, speed_lo, speed_hi]`（mode 1/0/2） | 无变化 |
+
+**结论**
+
+- MiniToo 仍**没有任何可直接下发文字的通道**（与实验 17.2 / 17.3 一致）。文字只有两条路：
+  渲染成帧走 `0x8B`（`scripts/lyric_show.py`），或走 AVRCP 原生歌词（实验 18.6 / 18.7）。
+- `Sys/SetPixelStyle`（属 `HttpCommand.ServerAndBlueCommand`，**设备绑定**，App 在用）**有可见效果**：
+  设备短暂显示其已保存的样式图片后恢复。传空 `StylePixelImageId` 无法指定图片；
+  样式列表在服务器侧（`Sys/GetPixelStyleList` 非设备绑定），设备不回读，故无法枚举可用图片 id。
+- `Channel/GetOnOff` / `Channel/GetNightView` 无应答 → **仍无可编程的显示状态回读**（与实验 18 之前的结论一致）。
+- `0x35` 的另一条路径（携带 PixelBean 像素内容）需要 `p027c4/h.java` 编码器，未测。
+
+### 21. 只读探针（❌ 全部无应答）
+
+脚本：`scripts/probe_readonly.py`（13 步，全部为 `get*` 类命令）：
+
+`0x8E`（index 0 / 1）、`BD 15`（用户自定义时间）、`BD 28`（解码文件信息）、`BD 29`（普通文件信息）、
+`BD 2D`（字体信息）、`BD 30`（ZSTD 解码文件信息）、`BD 37` / `BD 38`（EZIP）、`BD 3A`（JPEG 像素文件信息）、
+`0x97 [0]`（文件版本）、`0x9B`（App 原样负载的热文件列表）、`Device/GetFileVersion` → **全部无应答**。
+
+**结论**
+
+- A4 的只读回读路径（用户自定义信息、文件 / 字体 / 解码文件信息）**不可用**；
+  设备只在 `BD 2B 00` 同步时主动推送数据（实验 12）。
+- 因此 A4 的写入侧（`0x8C` / `0x8D` / `BD 11/12/14/16/17` / `0xB1`）**没有回读可校验**，格式未知，暂缓。

@@ -91,20 +91,26 @@
 - 验证方式：肉眼（`scripts/scan_lighting.py --take-over`，11 步）
 - 结论：MiniToo **无氛围灯硬件**，A2 关闭；扫描末尾 `restore-clock` 成功从歌词背景页恢复到翻页时钟
 
-### A3 文字 / 滚动字幕
-- [ ] `Sys/GetPixelStyleList` 回读
-- [ ] `Sys/SetText`、`Sys/SetTextDirection`、`Sys/SetPixelStyle`
-- [ ] 二进制：`0x35 SPP_SCROLL`、`0x86 SPP_SEND_LED_WORD_CMD`、`0x87 SPP_LIEGHT_PHONE_GIF32_WORD_ATTR`
-- 验证方式：肉眼
-- 风险：低
+### A3 文字 / 滚动字幕 — ❌ 无直接文字通道（实验 17.2/17.3 + 20）
+- [x] `Sys/GetPixelStyleList` 回读 → 无应答
+- [x] `Sys/SetText {StartupText}`、`Sys/SetTextDirection {TextDirection}` → 无应答、无变化（App 内为死代码，非设备绑定）
+- [x] **`Sys/SetPixelStyle {StyleId, StylePixelImageId}` → 有可见效果**：设备短暂显示已保存的样式图片后恢复；
+      传空 `StylePixelImageId` 无法指定图片，样式列表在服务器侧、设备不回读
+- [x] `0x35 SPP_SCROLL [0, mode, speed_lo, speed_hi]`（仅参数）→ 无应答、无变化
+- [x] `0x86` / `0x87` LED 文字、`Danmaku/*`、`Voice/SendText`、`Led/SetText` → 均不渲染（实验 17.2/17.3）
+- [x] `Channel/GetOnOff`、`Channel/GetNightView` 回读 → 无应答（**仍无显示状态回读**）
+- 未测：`0x35` 携带 PixelBean 像素内容的路径（需 `p027c4/h.java` 编码器）
+- 验证方式：肉眼（`scripts/scan_text.py --take-over`，10 步）
+- 结论：文字只能渲染成帧走 `0x8B`（`scripts/lyric_show.py`）或走 AVRCP 原生歌词（实验 18.6/18.7）；A3 关闭
 
-### A4 自定义表盘 / 用户自定义
-- [ ] `0x8E SPP_APP_GET_USER_DEFINE_INFO` 回读
-- [ ] `0x8C SPP_APP_NEW_USER_DEFINE2020`、`0x8D SPP_APP_BIG64_USER_DEFINE`
-- [ ] `BD 11/12/14/15/16/17`（按键图、按键功能、用户自定义时间、索引）
-- [ ] `0xB1 SPP_SET_USER_GIF`
+### A4 自定义表盘 / 用户自定义 — ⏸ 只读路径已关闭（实验 21），写入侧暂缓
+- [x] `0x8E`（index 0 / 1）、`BD 15`（用户自定义时间）回读 → **无应答**
+- [x] 文件/字体/解码信息回读 `BD 28/29/2D/30/37/38/3A`、`0x97`、`0x9B`、`Device/GetFileVersion` → **全部无应答**
+- [ ] `0x8C SPP_APP_NEW_USER_DEFINE2020`、`0x8D SPP_APP_BIG64_USER_DEFINE`（格式未知）
+- [ ] `BD 11/12/14/16/17`（按键图、按键功能、用户自定义时间、索引）
+- [ ] `0xB1 SPP_SET_USER_GIF`（`p027c4/h.java` PixelBean 编码）
 - 验证方式：协议 + 肉眼；与已掌握的 `0x8B` 组合成完整表盘编辑器
-- 风险：中（格式未知，先只读）
+- 风险：**中高**——设备无任何回读可校验，盲写无法确认结果；需先找到可验证的写入路径或接受纯肉眼验证
 
 ---
 
