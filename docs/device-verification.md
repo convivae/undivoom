@@ -314,3 +314,79 @@
 - 厂商日志（`snoop/bluetooth_*.log`）只有 `snoop_logger` 元数据与 L2CAP/RFCOMM 建链信息，无长十六进制负载；且明确记录 `is_oplus_btsnoop_enabled = 0`。
 - shell 无权限：`/data/misc/bluetooth/cached_hci/`、`/data/misc/bluetooth/logs/` 均 `Permission denied`；`setprop persist.vendor.bluetooth.btsnooprootpath` 失败（非 root）。
 - 因此 **App→设备的二进制 TX 只能靠源码 + ACK/RX 指纹推断**，不再依赖 HCI。
+
+> **后续更新（root 手机）**：换用一台已 root 的手机后，HCI 抓包已打通，App→设备的完整字节已抓到，详见实验 11。以下 10.4 的结论仅适用于那台 ColorOS 非 root 机型。
+
+## 实验 11：HCI 抓包打通 + App 连接序列逐字节还原（root 手机）
+
+**会话：`artifacts/evidence/runtime/20261210-132940/hci/`；机型 PZ261A（Android 16 / SDK 36，`adb root` 可用）。**
+
+### 11.1 打通方式
+
+- `adb root` → `settings put global bluetooth_btsnoop_enable 1` + `setprop persist.bluetooth.btsnoopdefaultmode full`，再 `svc bluetooth disable/enable`。
+- 日志路径 `/data/misc/bluetooth/logs/btsnoop_hci.log`（开启 `full` 模式前文件名是 `btsnooz_hci.log`，且停止写入——**必须设 `persist.bluetooth.btsnoopdefaultmode`**）。
+- 解析器：`scripts/btsnoop_spp.py`（新增 `--selftest`）。
+
+### 11.2 解析器修的两个真实缺陷
+
+1. **ACL 重组**按 `(direction, handle)` 而非 `(direction, cid)` 分片，并正确处理 PB 标志（`0b10` 首片带 L2CAP 头、`0b01` 续片）。
+2. **RFCOMM credit 字节**：Android 栈的 UIH 帧在 P/F=1 时，credit 字节**不计入 length 字段**（例：`0b ff 13 | 03 | 010500bd2f02f30002 | 86`，length=9 指的是 MiniToo 帧本身）。早期实现直接剥掉 payload 首字节，导致后续帧全部失步。
+3. **多通道隔离**：一个 `(direction, DLCI)` 一个字节流解析器。DLCI 8 是 **HFP AT 命令通道**（`AT+BRSF=671`、`+CIND:` …），不能与 DLCI 2（SPP）混流。
+
+### 11.3 App 连接序列（逐字节，36 帧，顺序）
+
+| 顺序 | 帧 | 说明 |
+| --- | --- | --- |
+| 1 | `BD 2F 02` | 屏幕状态查询 |
+| 2 | `BD 2B 00` | 设备信息同步 |
+| 3 | `0x01` JSON `Device/SetUTC` | 时间 |
+| 4 | `BD 32 00` | `SPP_SECOND_SEND_DEVICE_EQUALIZER_CTRL (50)` |
+| 5 | `BD 33 00` | `SPP_SECOND_SEND_DEVICE_LIGHT_EFFECT_CTRL (51)` |
+| 6 | `BD 26 01` | ext 38 |
+| 7 | `BD 27` | ext 39 查询（应答 `27 01`） |
+| 8 | `BD 25 00` | ext 37 |
+| 9 | `BD 13` | ext 19 查询（应答 `13 01 05 00`） |
+| 10 | `BD 18` | ext 24（应答 `18 01`） |
+| 11 | `0x15 {}` | SD 卡状态（应答 `00`） |
+| 12 | `0x13 {}` | 能量控制（应答 `00`） |
+| 13 | `0x18 {1a140c0a0f122304}` | 系统时间 |
+| 14 | `0xB0 {}` | 应答 `01 57` |
+| 15 | `0x01` JSON `TimePlan/ListCount` | |
+| 16 | `0x1F {00}` | 应答 74 字节全 0 |
+| 17 | `0x01` JSON `Device/GetFileVersion` | |
+| 18 | `0x42 {}` | |
+| 19 | `0x01` JSON `Channel/DeviceGetMyClock`（真实 `ClockList`） | |
+| 20 | `0xA2 {}` | 应答 `0a0100000032ff550032` |
+| 21 | `0x01` JSON `Tomato/ListCount` | |
+| 22 | `0x57 {00}` | |
+| 23–24 | `0x01` JSON `Tomato/SendOneByOne` ×2，中间夹 `0x20 {ff}` | |
+| 25 | `0x46 {}` | |
+| 26 | `0x26 {ff}` | |
+| 27 | `0x27 {02}` | App BR 密码（应答 `01 04 08 06 09`） |
+| 28 | `0x5F {08 02}` | |
+| 29 | `0x5D {ea07 0c0a 0e00 2808 …}` | 长配置块 |
+| 30 | `BD 2F 02` | 再次查询屏幕状态 |
+| 31 | `0x97 {00}` | |
+| 32 | `0x36 {}` | 应答 `e33b0500` |
+| 33 | `0x37 {00}` | 应答 `01e33b0500` |
+| 34 | `0x37 {01 01 d83b0500}` | |
+| 35 | `0x9B {01 4e6f62 02 1d844500}` | |
+| （后续） | `0x9F {}` → `BD 31` → `0x8B` 开始帧 + 19 个分片 | 图片传输（单独复现） |
+
+**Mac 逐字节重放结果**：重放上述 36 帧（不含 `0x8B` 图片传输），设备返回 22 帧，应答内容与 App 会话一致（包括 `Channel/SetBrightness {Brightness:54}`、`Sys/DevUpdateConf`、`Channel/DeviceGetMyClock` 索要列表等）。
+
+### 11.4 App 的 `0x8B` 文件头实测（编辑器之外的路径）
+
+`DesignModel.playToDevice`（云相册预览）发出的文件头为：
+
+```text
+25 | 3a | 00 64 | 04 | 04 | 00 00 12 47 | 28 b5 2f fd ...
+```
+
+即 `validCnt=0x3a`、`speed=100`、`rowCnt=4`、`colCnt=4`、`zstdLen=0x1247=4679`（总长 4689 = 10 + 4679），Zstandard magic 正常。
+
+**注意**：像素涂鸦编辑器路径用的是 `rowCnt=8, colCnt=8`（128×128 / 16×16 分块），与我们的 `build_0x8b_display_file()` 一致；`4/4` 属于另一条内容路径。
+
+### 11.5 `0xAF 01` 再次被排除
+
+App 连接日志里有 `regionId 86 flag 87`，但**从未出现 `setConnectedFlag`**（`PostRegionId` 未返回 0），且本次 HCI 抓包的 36 帧连接序列中**没有 `0xAF`**，确认它不是连接命令。

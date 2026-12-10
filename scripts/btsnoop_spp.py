@@ -71,7 +71,13 @@ def acl_reassembler():
 
 
 def parse_rfcomm(sdu: bytes):
-    """Return (dlci, control, payload) for an RFCOMM frame, or None if malformed."""
+    """Return (dlci, control, payload) for an RFCOMM frame, or None if malformed.
+
+    ``payload`` is the information field with the credit octet already removed.
+    On Android's stack a UIH frame with P/F set carries a credit octet that is
+    *not* counted in the length field, so the data starts one octet later and the
+    FCS follows the counted data (verified against real captures).
+    """
     if len(sdu) < 4:
         return None
     addr, control = sdu[0], sdu[1]
@@ -84,13 +90,47 @@ def parse_rfcomm(sdu: bytes):
             return None
         length = (length_byte >> 1) | (sdu[3] << 7)
         header = 4
-    if len(sdu) < header + length + 1:
+    start = header + 1 if control & 0x10 else header
+    if len(sdu) < start + length + 1:
         return None
-    payload = sdu[header : header + length]
-    if (control & 0xEF) == 0xEF and (control & 0x10):
-        # UIH with P/F set: first payload byte is the credit count.
-        payload = payload[1:]
-    return addr >> 2, control, payload
+    return addr >> 2, control, sdu[start : start + length]
+
+
+def minitoo_frame_at(buf: bytes) -> bool:
+    """True when ``buf`` starts with a complete NewMode (0x01 ... 0x02) frame."""
+    if len(buf) < 7 or buf[0] != 0x01:
+        return False
+    length = struct.unpack_from("<H", buf, 1)[0]
+    total = length + 4
+    if length < 3 or len(buf) < total:
+        return False
+    return buf[total - 1] == 0x02
+
+
+def rfcomm_payload(control: int, payload: bytes):
+    """Bytes to feed into the MiniToo stream parser, or None for a credit-only frame."""
+    return payload or None
+
+
+def selftest() -> None:
+    """Lock in the RFCOMM credit-octet rule with synthetic frames."""
+    frame = bytes.fromhex("010500bd2f02f30002")  # BD 2F 02 screen-state query
+    # UIH without P/F: information field is exactly the MiniToo frame.
+    sdu = bytes([0x0B, 0xEF, (len(frame) << 1) | 1]) + frame + b"\x86"
+    dlci, control, payload = parse_rfcomm(sdu)
+    assert (dlci, control, payload) == (2, 0xEF, frame), (dlci, control, payload.hex())
+    # UIH with P/F: credit octet precedes the data and is not counted in length.
+    sdu = bytes([0x0B, 0xFF, (len(frame) << 1) | 1, 0x03]) + frame + b"\x86"
+    dlci, control, payload = parse_rfcomm(sdu)
+    assert (dlci, control, payload) == (2, 0xFF, frame), (dlci, control, payload.hex())
+    # Credit-only frame carries no data.
+    dlci, control, payload = parse_rfcomm(bytes([0x0B, 0xFF, 0x01, 0x02, 0x86]))
+    assert rfcomm_payload(control, payload) is None
+    # Two concatenated frames in one information field must both be recovered.
+    frames = StreamFrameParser().feed(frame + frame)
+    assert len(frames) == 2 and all(f["cmd"] == 0xBD for f in frames)
+    assert minitoo_frame_at(frame) and not minitoo_frame_at(b"\x03" + frame)
+    print("BTSNOOP PARSE OK")
 
 
 def describe(frame: dict) -> str:
@@ -111,13 +151,20 @@ def main() -> None:
     ap.add_argument("--json", type=Path, default=None, help="Write all decoded frames as JSON")
     ap.add_argument("--tz", type=float, default=8.0, help="UTC offset in hours for display")
     ap.add_argument("--all-dlci", action="store_true", help="Include RFCOMM DLCI 0 (control channel)")
+    ap.add_argument("--selftest", action="store_true", help="Run the synthetic parser self-test")
     args = ap.parse_args()
+
+    if args.selftest:
+        selftest()
+        return
 
     tz = datetime.timezone(datetime.timedelta(hours=args.tz))
     feed = acl_reassembler()
-    parsers = {0: StreamFrameParser(), 1: StreamFrameParser()}
+    # One frame parser per (direction, DLCI): mixing RFCOMM channels would desync framing.
+    parsers: dict[tuple[int, int], StreamFrameParser] = {}
     out: list[dict] = []
     stats = {"records": 0, "acl": 0, "rfcomm": 0, "frames": 0}
+    dlci_counts: dict[tuple[int, int], int] = {}
 
     for flags, ts, packet in read_records(args.path):
         stats["records"] += 1
@@ -136,11 +183,16 @@ def main() -> None:
             parsed = parse_rfcomm(sdu)
             if not parsed:
                 continue
-            dlci, control, payload = parsed
+            dlci, control, raw_payload = parsed
             if dlci == 0 and not args.all_dlci:
                 continue
+            payload = rfcomm_payload(control, raw_payload)
+            if payload is None:
+                continue
             stats["rfcomm"] += 1
-            for frame in parsers[direction].feed(payload):
+            dlci_counts[(direction, dlci)] = dlci_counts.get((direction, dlci), 0) + 1
+            parser = parsers.setdefault((direction, dlci), StreamFrameParser())
+            for frame in parser.feed(payload):
                 stats["frames"] += 1
                 when = datetime.datetime.fromtimestamp(to_unix_us(ts) / 1e6, tz=tz)
                 entry = {
@@ -159,6 +211,9 @@ def main() -> None:
         f"minitoo_frames={stats['frames']}",
         file=sys.stderr,
     )
+    for (direction, dlci), count in sorted(dlci_counts.items()):
+        label = "APP->DEV" if direction == 0 else "DEV->APP"
+        print(f"  {label} dlci={dlci} rfcomm_frames={count}", file=sys.stderr)
     if args.json:
         args.json.write_text(json.dumps(out, ensure_ascii=False, indent=2) + "\n")
         print(f"wrote {args.json}", file=sys.stderr)
