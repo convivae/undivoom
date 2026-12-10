@@ -358,11 +358,12 @@ SYS_PUSH_TO_SET = {
 
 def read_sys_config(client: "SPPClient") -> dict:
     """Trigger a device-info sync and return the pushed Sys/DevUpdateConf payload."""
-    client.send_frame(CMD_EXT, bytes([EXT_GET_DEVICE_INFO, 0x00]))
-    for frame in client.drain_frames(2.5):
-        payload = frame.get("json")
-        if isinstance(payload, dict) and payload.get("Command") == "Sys/DevUpdateConf":
-            return payload
+    for _ in range(2):
+        client.send_frame(CMD_EXT, bytes([EXT_GET_DEVICE_INFO, 0x00]))
+        for frame in client.drain_frames(4.0):
+            payload = frame.get("json")
+            if isinstance(payload, dict) and payload.get("Command") == "Sys/DevUpdateConf":
+                return payload
     return {}
 
 
@@ -470,6 +471,7 @@ class SPPClient:
         display_file: bytes,
         pacing_ms: float = 10.0,
         settle_s: float = 2.0,
+        fault: dict | None = None,
     ) -> dict:
         """Run 0xBD 0x31 -> 0x8B start -> chunked data, honouring device pacing hints and
         retransmission requests. Returns transfer statistics."""
@@ -481,6 +483,7 @@ class SPPClient:
             "device_pacing_ms": None,
             "pacing_ms": pacing_ms,
             "rx_frames": [],
+            "fault": None,
         }
         print("1) Sending 0xBD 0x31 pre-start (8 bytes)...")
         self.send_frame(CMD_EXT, bytes([EXT_APP_SEND_GIF_START]))
@@ -520,7 +523,24 @@ class SPPClient:
                 self._handle_0x8b_rx(frame, chunks, pending, state)
             if pending:
                 idx = pending.pop(0)
-                payload = struct.pack("<BIH", 0x01, total_len, idx) + chunks[idx]
+                chunk_data = chunks[idx]
+                if fault and not fault.get("_fired") and idx == fault.get("index"):
+                    fault["_fired"] = True
+                    mode = fault.get("mode")
+                    if mode == "skip":
+                        state["fault"] = f"skipped chunk {idx}"
+                        print(f"   !! fault: skipping chunk {idx}")
+                        continue
+                    if mode == "reorder":
+                        state["fault"] = f"deferred chunk {idx} to the end"
+                        print(f"   !! fault: deferring chunk {idx} to the end")
+                        pending.append(idx)
+                        continue
+                    if mode == "corrupt":
+                        chunk_data = bytes(len(chunks[idx]))
+                        state["fault"] = f"corrupted chunk {idx} (zeroed)"
+                        print(f"   !! fault: corrupting chunk {idx}")
+                payload = struct.pack("<BIH", 0x01, total_len, idx) + chunk_data
                 self.send_frame(CMD_NEW_GIF_2020, payload)
                 state["sent_chunks"] += 1
                 time.sleep(state["pacing_ms"] / 1000.0)
@@ -561,7 +581,7 @@ class SPPClient:
                 print(f"   <- device requests retransmit of chunk {idx}")
                 state["retransmit_requests"].append(idx)
                 if idx not in pending:
-                    pending.append(idx)
+                    pending.insert(0, idx)  # resend as soon as possible
             else:
                 print(f"   <- RX 0x8B ack {frame['raw'].hex()}")
         elif acked == CMD_EXT and len(data) >= 4 and data[0] == EXT_SET_GIF_TYPE:
@@ -726,6 +746,11 @@ def main() -> None:
         help="full-config cache used as the write base (Sys/SetConf replaces everything)",
     )
     s_sc.add_argument("--no-write", action="store_true", help="only show what would be written")
+    s_sc.add_argument(
+        "--sync-cache",
+        action="store_true",
+        help="update the full-config cache from the device read-back (no device write)",
+    )
 
     s_raw = sub.add_parser("raw", help="Send raw command: raw <cmd_hex> [payload_hex]")
     s_raw.add_argument("cmd_hex")
@@ -895,6 +920,12 @@ def main() -> None:
                     value = raw
                 merged[key] = value
                 print(f"  {key}: {cache.get(key)!r} -> {value!r}")
+            if args.sync_cache:
+                for push_name, set_name in SYS_PUSH_TO_SET.items():
+                    if push_name in current:
+                        merged[set_name] = current[push_name]
+                cache_path.write_text(json.dumps(merged, indent=1, ensure_ascii=False) + "\n")
+                print(f"cache synced from device: {cache_path}")
             if not args.set or args.no_write:
                 print(f"cached full config ({len(merged)} fields): {json.dumps(merged, ensure_ascii=False)}")
             else:

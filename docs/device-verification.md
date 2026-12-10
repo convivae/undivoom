@@ -508,3 +508,22 @@ python3 scripts/minitoo.py sys-conf --set TemperatureMode=1           # 读回 �
 python3 scripts/minitoo.py sys-conf --set Time24Flag=0 --set Language=1
 python3 scripts/minitoo.py sys-conf --no-write --set SoundEffectMode=1  # 只看将要写什么
 ```
+
+## 实验 15：`0x8B` 重传路径（主动故障注入，Mac 独立）
+
+**会话：`artifacts/evidence/runtime/20261210-132940/retransmit-test.log`；脚本 `scripts/test_0x8b_retransmit.py`。**
+
+此前重传路径从未被设备触发。脚本用 49172 字节不可压缩噪声帧（193 个分片）主动注入故障：
+
+| 故障 | 设备行为 | 写入数 |
+| --- | --- | --- |
+| 跳过 chunk 50 | **请求重传 chunk 50**（`data[0]=0x01` + u16LE index），补发后完成 | 193 |
+| 篡改 chunk 50 数据（全 0） | **不请求重传** —— 设备不校验分片内容 | 193 |
+| chunk 50 延后到最后发送 | **请求重传 chunk 50 两次** | 194 |
+| 0 ms 无节流突发发送 | **不请求重传** —— 设备可承受 | 193 |
+
+**结论：**
+- **重传路径实机验证通过**：设备按**分片序号连续性**检测丢片/乱序，请求帧为 `04 8B 55 01 <index:u16LE>`。
+- 设备**不校验分片数据内容**（篡改后无重传请求，推测在 zstd 解码阶段静默失败）。
+- 设备**不需要**客户端节流（0 ms 突发也未触发重传）；`BD 13` 的 5 ms 只是建议值。
+- 客户端实现：收到重传请求后把该 index **插到队首**立即补发（比追加到队尾少一次重复请求）。
