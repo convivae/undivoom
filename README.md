@@ -1,1 +1,12 @@
 # undivoom
+
+研究用户拥有的 Divoom 硬件通信，目标是提供简洁的 Android 与 macOS 控制工具。
+
+- [蓝牙通信链路调查（第一阶段）](docs/bluetooth-investigation.md)
+- [基础能力实机验证记录](docs/device-verification.md)
+- [MiniToo 协议规范（静态拆解 + 实机对照）](docs/protocol-spec.md)
+- [领域术语](GLOSSARY.md)
+
+当前已提取手机上的 `com.divoom.Divoom` 3.8.50，并确认 MiniToo 控制链路使用经典蓝牙 RFCOMM/SPP。尚未实现控制客户端。
+
+`artifacts/` 存放本地 APK、反编译源码和设备取证，已忽略，不应随项目发布。

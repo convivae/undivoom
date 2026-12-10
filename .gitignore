@@ -1,0 +1,6 @@
+# Local third-party APKs, generated source and private device captures
+/artifacts/
+/scripts/bin/
+/.build/
+__pycache__/
+.DS_Store
