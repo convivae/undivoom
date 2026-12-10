@@ -634,3 +634,58 @@ python3 scripts/lyric_show.py --lines "测试" --dry-run   # 只渲染不下发
 | `0xB4 SPP_GET_SD_MUSIC_INFO` | ACK，数据 `00 00 00 00 00 00 00 08 00` |
 
 → **设备没有可用的本地音乐**，设备端歌词解析需要先有音乐源（SD 卡或 A2DP 推流）。
+
+## 实验 18：设备原生歌词通道 = AVRCP（不是 SPP）
+
+**会话：`artifacts/evidence/runtime/20261210-132940/hci/lyric-qq.log`、`lyric-qq2.log`；解析 `scripts/btsnoop_spp.py`。**
+
+### 18.1 现象
+
+- 设备处于歌词模式（`Lyric/Enter`）并播放音乐时：
+  - **酷我音乐**：屏幕只显示歌名（“罗刹海市”），无歌词。
+  - **QQ 音乐**：屏幕正常滚动显示歌词（“海阔天空”）。
+- SPP（RFCOMM）通道在播放期间**只有标准命令**（连接序列 + `Lyric/*`），**没有任何歌词文本**。
+
+### 18.2 歌词走 L2CAP / AVRCP
+
+SDP 响应显示设备广播：`0x1101` SPP、`0x110B` Audio Sink、`0x110D` AVDTP、`0x110E` AVRCP、
+`0x110C` AVRCP Target、`0x110F` AVRCP Controller、`0x111E` HFP。
+
+歌词流量在 **L2CAP 通道 cid 214（手机→设备）/ cid 69（设备→手机）**，不在 RFCOMM 上。
+**设备是 AVRCP Controller（主动请求方），手机是 Target（应答方）。**
+
+帧结构（逐字节实测）：
+
+```
+外层 4 字节:  [TL|PT] 11 0e <type>          # TL|PT: 请求 PT=0、应答 PT=2；type 观测值 00/01/03/0c/0f
+内层 AVRCP:   48 00 00 19 58                # subunit=Panel(0x48), opcode=VENDOR_DEPENDENT(0x00), company=0x001958 (Bluetooth SIG)
+             <PDU ID:1> <保留:1> <参数长度:2 BE> <参数>
+```
+
+- 设备请求：PDU `0x31`，参数 = 属性 ID 列表（观测到 `0x00000001`、`0x00000002`、`0x00000008`）。
+- 手机应答：PDU `0x20`（GetElementAttributes），参数 = `<属性个数:1>` + 若干条目，
+  每条 = `<属性 ID:4 BE> <字符集:2 BE> <长度:2 BE> <值>`，字符集 `0x006A` = UTF-8。
+
+### 18.3 关键发现：歌词行藏在 Title 属性里
+
+实测应答（每行歌词一个独立应答包）：
+
+| 属性 ID | 含义 | 实测值 |
+| --- | --- | --- |
+| 1 | Title | **当前歌词行**：`雾里分不清影踪` / `天空海阔你与我` / `寒夜里看雪飘过` … |
+| 2 | Artist | 真实歌名+歌手：`海阔天空-BEYOND` |
+| 3 | Album | `乐与怒` |
+| 4 / 5 | Track / TotalTracks | `9` / `36` |
+| 6 | Genre | `Unavailable` |
+| 7 | PlayingTime | `324825`（毫秒） |
+
+**结论：手机音乐 App 把「当前歌词行」塞进 AVRCP 的 Title 属性，把真实歌名塞进 Artist 属性，设备据此显示歌词。**
+酷我音乐只提供真实歌名（Title = 歌名），所以设备只显示歌名；QQ 音乐提供逐行歌词，所以显示歌词。
+**Divoom App 完全不参与歌词传输**（与实验 17.1「APK 内无任何歌词解析」一致）。
+
+### 18.4 意义与后续
+
+- 设备原生歌词渲染 = **AVRCP Target 侧应答**（属性 1 = 歌词行）。
+- 我们当前的实现是「渲染成 128×128 帧 + `0x8B`」，功能上等价但不经过设备原生歌词渲染。
+- 若要实现原生歌词，需要在 Mac 侧作为 **AVRCP Target** 接入（打开 L2CAP PSM 0x0017，响应设备的属性请求），
+  按上表结构回填属性 1/2 即可。待办见 `TODO.md` A1。

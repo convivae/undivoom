@@ -60,6 +60,11 @@
   - `scripts/text_render.swift`（CoreText 渲染器，方向/居中/换行已自检）
   - `scripts/lyric_show.py`（支持 `--lines` / `--lrc`，按时间轴重复帧）
 - [x] **实机验证通过**：三句歌词依次显示、中文正常、居中不溢出（`scripts/lyric_show.py`）
+- [x] **已定位原生歌词通道（实验 18）**：歌词走 **AVRCP**（L2CAP，非 SPP），
+      手机音乐 App 把「当前歌词行」放进 **Title 属性**、真实歌名放进 Artist 属性；设备是 Controller，手机是 Target。
+      酷我只给歌名、QQ 音乐给逐行歌词 —— 与用户实测一致。Divoom App 不参与。
+- [ ] **实现原生歌词注入**：Mac 侧作为 AVRCP Target 打开 L2CAP PSM 0x0017，响应设备的属性请求
+      （PDU 0x31 → 回 PDU 0x20，属性 1 = 歌词行、属性 2 = 歌名）。需要给 `spp_bridge.swift` 加 L2CAP 模式。
 - [ ] 备选：用最小音量做真实音乐播放（A2DP 推流）验证设备端歌词解析
 - 脚本：`scripts/test_lyric.py`、`scripts/test_text_channels.py`、`scripts/test_led_word.py`
 
