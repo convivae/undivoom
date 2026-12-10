@@ -881,3 +881,45 @@ python3 scripts/lyric_native.py --lines "第一句|第二句|第三句" --interv
 
 **数据安全**：测试条目 `TomatoId 999001` 已删除；App 原始 2 条番茄钟已通过 `scripts/app_connect_seq.json` 重放恢复
 （主页显示 `25:00` 即第一条 `read`）。
+
+### 23. B3 定时计划（⚠️ JSON 路径只产生预览、不触发；蓝牙路径是 `0x56`）
+
+脚本：`scripts/test_timeplan.py --take-over`（第一轮）。
+
+**读取侧**
+
+- 同步时设备主动推送 `TimePlan/GetPlan`（与 `Tomato/GetList` 一样，是设备**索要**数据）。
+- `0x57 SPP_GET_TIME_MANAGE_CTRL [0]`（App 连接时发送）→ 无应答。
+
+**JSON 路径（`TimePlan/ListCount` + `TimePlan/SendOneByOne`）**
+
+- 无任何协议 ACK。
+- **但写入计划项时，设备短暂显示了一段「保存的动画」然后回到翻页时钟**（与实验 20 的 `Sys/SetPixelStyle` 行为一致）；
+  清理（`TimePlan/Close` + `ListCount 0`）时同样出现一次。
+- **触发时刻（写入后 2 分钟）屏幕无变化**，也没有 `BD 2A` 表盘 ID 推送 → JSON 计划**不会按时触发**。
+
+**原因分析（源码）**
+
+- JSON `TimePlan/*` 由 `WifiPlannerModel` 使用（**WiFi 设备路径**）；只有 `TimePlanClose` / `TimePlanDel` 属 `ServerAndBlueCommand`。
+- **蓝牙设备的计划走二进制 `0x56 SPP_SET_TIME_MANAGE_INFO`**：`BluePlannerModel.setTimeManageInfo()` → `CmdManager.O2(Q2.p, PixelBean)`，
+  头部语义完全明确：
+
+  | 字节 | 含义 |
+  | --- | --- |
+  | 0 | 计划项总数 |
+  | 1 | 当前项序号 |
+  | 2 / 3 | 开始 时 / 分 |
+  | 4 / 5 | 结束 时 / 分 |
+  | 6 | `0`（常量） |
+  | 7 | 声音标志（bool） |
+  | 8 | 播放模式 |
+  | 9 | 周期掩码（`hex2To10`：7 天 → 8 位字符串转十进制） |
+  | 10+ | 像素数据 |
+
+- 新模式（非 `OldMode`）下像素数据由 **`p027c4.h` 编码器**生成（`l(header)` + `o(true)` + `s(像素模型)` + `g(pixelBean)` + `d(bytes, cmd)` 分帧）；
+  旧模式走 native `NDKMain.n()`（`picDecodeEleven`，在 `libtimebox.so` 内）。
+- **同一编码器**也被 `0x8C` / `0x8D`（自定义表盘）、`0xB1`（用户 GIF）、`0x51`（闹钟 GIF）等复用 —— 逆向它是「一次投入、多项解锁」。
+
+**结论**：B3 的**触发**必须实现 `p027c4.h` 编码器后走 `0x56`；JSON 路径只会被设备当作「预览」显示一次。
+
+**数据安全**：测试计划已 `TimePlan/Close` + `ListCount 0` 清理，设备回到 App 的「无计划」状态并恢复表盘 996。
