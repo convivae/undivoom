@@ -155,14 +155,16 @@ def main() -> None:
 
     # MediaStore stores /sdcard as /storage/emulated/0 in _data.
     stored = args.remote_dir.replace("/sdcard", "/storage/emulated/0", 1)
+    # Pass the whole remote command as ONE argument: adb shell otherwise joins
+    # the argv with spaces and the remote shell loses the quoting of --where.
+    query_cmd = (
+        "content query --uri content://media/external/audio/media "
+        "--projection _id:title:_data "
+        f"--where \"_data like '{stored}%'\""
+    )
     rows: list[str] = []
     for attempt in range(6):
-        query = adb(
-            args.serial, "shell", "content", "query",
-            "--uri", "content://media/external/audio/media",
-            "--projection", "_id:title:_data",
-            "--where", f"_data like '{stored}%'",
-        )
+        query = adb(args.serial, "shell", query_cmd)
         rows = [row for row in query.stdout.splitlines() if "_id=" in row]
         if len(rows) >= len(entries):
             break
@@ -172,8 +174,7 @@ def main() -> None:
         print("   " + row.strip()[:150])
     if len(rows) != len(entries):
         print("WARNING: MediaStore has not indexed every file yet; re-check with:")
-        print(f"  adb shell content query --uri content://media/external/audio/media "
-              f"--projection _id:title:_data --where \"_data like '{stored}%'\"")
+        print(f"  adb shell {query_cmd}")
 
     stamp = datetime.datetime.now().strftime("%H:%M:%S")
     print(f"\n[{stamp}] Next step on the phone (device must be in lyric mode):")
