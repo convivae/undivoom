@@ -233,7 +233,7 @@
 
 ## 实验 09：表盘切换与“回到表盘”（Mac 独立）
 
-**状态：未通过——尚未找到从自定义图回到表盘的独立方法；手机 App 连接时会触发，但触发命令未定位。**
+**状态：部分进展——`Channel/ResetClock` 已得到设备应答（见实验 10），但“回到表盘”的画面结果尚未闭合。**
 
 | 尝试 | 结果 |
 | --- | --- |
@@ -259,3 +259,58 @@
 - 触发“回到表盘”的命令在 App 连接流程的二进制帧中，仅凭长度无法还原；需蓝牙 HCI 抓包（或逐条排除法，但已有命令出现副作用，不推荐）。
 - 可用表盘 ID 集合来自服务器，离线不可得；`SetClockSelectId` 对真实 ID 无应答，可能需要额外字段或设备内部列表已登记。
 - 已知可靠的恢复手段：重新发送 `0x8B` 自定义图；息屏/亮屏不会丢失自定义图。
+
+## 实验 10：绘图板预览态、时钟命令排查与 `Channel/ResetClock`（Mac 独立）
+
+**会话：`artifacts/evidence/runtime/20261210-132940/`（14:00–14:40 区间）；手机 App 保持断开，仅用 Mac SPP。**
+
+### 10.1 Mac 重放原 App 的 `0x8B` 空帧与纯红帧
+
+- 空帧文件与原 App 逐字节一致：`2501006408080000001328b52ffd6000bf4d000008000100fc3f1d0801`（29 字节）；`BD 31` 预启动 → `0x8B` 开始帧 → 单分片，设备 ACK `status=0x55 data=0001`，未请求重传。
+- 随后发送 31 字节纯红文件，同样单分片完成、节流 5 ms。
+- **用户肉眼确认：屏幕中央出现红色方块，四周带白色角标/边框**——即图片确实被显示，但设备处于原 App 留下的“绘图板预览态”，固件会在画面外围叠加角标/边框。
+
+### 10.2 在预览态下无效的候选命令（均为源码支持、非破坏性）
+
+| 命令 | 设备应答 | 画面 |
+| --- | --- | --- |
+| `0x45 {00 00 00 00 00 00}`（`SPP_SET_BOX_MODE`，`LIGHT_MODE.CLOCK`） | 无 | 未变 |
+| `0x05 {00}`（`SPP_CHANGE_MODE`，BT） | 无 | 未变 |
+| `0x1A {}`（`SPP_STOP_SEND_GIF`） | 无 | 未变 |
+| `BD 13 01`（GIF 类型） | `BD 55 13 01 05 00` | 未变 |
+| `0x27 {02}`（App BR 密码） | `27 55 01 04 08 06 09` | 未变 |
+| `0x6E {00}` / `0x6E {01}`（退出 LED 电影） | 无 | 未变 |
+| `0x8F {02}`（停止发送图片） | 无 | 未变 |
+| `0x3E {}`（重置 I 帧） | 无 | 未变 |
+| `0x5A {}`（退出绘图板，**在预览态下重试**） | 无 | 未变 |
+| `0x8A {00}` / `0x8A {01}`（电源频道查询/设置） | 无 | 未变 |
+| JSON `Channel/GetClockInfo`、`Sys/GetConf`、`Channel/GetOnOffScreen` | 无 | 未变 |
+| JSON `Draw/ExitSync {LcdArray:[0]}`、`Photo/Enter` | 无 | 未变 |
+| `BD 2B 00`（设备信息同步，9 帧初始化推送） | 正常 | 未变 |
+
+### 10.3 `Channel/ResetClock`：首个对真实表盘 ID 有应答的时钟命令
+
+| 发送 | 设备推送 | 解析 |
+| --- | --- | --- |
+| `{"Command":"Channel/ResetClock","ClockId":996}`（带完整 base 字段） | `04 BD 55 2A E4 03 00 00` | 表盘 ID = 996 |
+| `{"Command":"Channel/ResetClock","ClockId":0}` | `04 BD 55 2A 00 00 00 00` | 表盘 ID = 0 |
+| `{"Command":"Channel/SetClockStyle","ClockId":996,"StyleId":0}` | `04 BD 55 2A 00 00 00 00` | **副作用：ID 被置 0** |
+| `{"Command":"Channel/ResetClock","ClockId":996}`（**极简，无 Token/UserId/DeviceId**） | `04 BD 55 2A E4 03 00 00` | 996 —— 极简负载即可 |
+| `{"Command":"Channel/ResetClock","ClockId":1084}`（极简） | `04 BD 55 2A 3C 04 00 00` | 1084 —— 任意真实 ID 均被接受 |
+| `{"Command":"Channel/ResetClock","ClockId":996}`（极简，回收） | `04 BD 55 2A E4 03 00 00` | 996 |
+
+**画面结果（用户观察）：从“静态红方块 + 白色角标”变为“图片不停切换”。** 是否已经回到某个表盘（例如 `996 翻页时钟`）还是落入相册/云图库轮播，**需一张屏幕照片确认**；设备当前表盘 ID 已恢复为 App 原本的 996。
+
+**结论**
+
+- 设备**确实接受并回执**时钟切换命令（`Channel/ResetClock` + `BD 2A` 推送）；之前 `Channel/SetClockSelectId` 对真实 ID 无应答，不代表设备不支持时钟切换。
+- 设备当前已能由 Mac 独立修改表盘 ID 并拿到回执；剩下的问题是“显示层是否真的切到表盘”。
+- `Channel/SetClockStyle` 会把表盘 ID 置 0，**不要在未回写 ID 的情况下使用**。
+
+### 10.4 HCI 抓包路线在该机型上不可行（已穷尽）
+
+- 已开启 `development_settings_enabled=1`、`bluetooth_btsnoop_enable=1`，并由用户在 UI 手动打开厂商 HCI 开关、重启蓝牙。
+- 两次 `adb bugreport`（44 MB / 43 MB）均**不含** `btsnoop_hci.log` 或可用 `cached_hci` 负载；包内只有 16 字节的 `.cfa.curf` 占位文件。
+- 厂商日志（`snoop/bluetooth_*.log`）只有 `snoop_logger` 元数据与 L2CAP/RFCOMM 建链信息，无长十六进制负载；且明确记录 `is_oplus_btsnoop_enabled = 0`。
+- shell 无权限：`/data/misc/bluetooth/cached_hci/`、`/data/misc/bluetooth/logs/` 均 `Permission denied`；`setprop persist.vendor.bluetooth.btsnooprootpath` 失败（非 root）。
+- 因此 **App→设备的二进制 TX 只能靠源码 + ACK/RX 指纹推断**，不再依赖 HCI。

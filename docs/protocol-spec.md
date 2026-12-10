@@ -110,6 +110,9 @@ MiniToo 像素涂鸦（单帧与多帧）均走此链路，发送后硬件**自�
 | `Device/GetStorageStatus` | 无必需业务字段 | **Mac 独立脚本实机验证通过** | 极简 `{"Command":"Device/GetStorageStatus"}` 返回 `04 01 55` + `{"Command":"Device/GetStorageStatus","Full":0}` |
 | `Channel/SetClockSelectId` | `ClockId` (`int`) | **Mac 独立脚本验证（协议层）** | 极简 `{"Command":"Channel/SetClockSelectId","ClockId":1}` 后，设备主动推送 `04 BD 55 2A <clockId:u32LE>`（实测 `1`）。`BaseParams.postSync` 对 `ServerAndBlueCommand` 列表内的命令会在蓝牙架构下额外走 `r.u().D()`（`BaseParams.java:131`），故蓝牙直发有效 |
 | `Channel/DeviceGetMyClock` | `ClockList` (`int[]`) | 已发送，设备无应答 | 设备在 `BD 0x2B` 同步时主动推送 `{"Command":"Channel/DeviceGetMyClock","StartNum":1,"EndNum":100}` 索要列表（`MyClockModel.E()`）；脚本回 `ClockList:[1,2,3]` 后未收到应答 |
+| `Channel/ResetClock` | `ClockId` (`int`) | **Mac 独立脚本实机验证通过（设备应答）** | 极简 `{"Command":"Channel/ResetClock","ClockId":996}` 即得到设备推送 `04 BD 55 2A E4 03 00 00`（= 996）；`1084` 同样被接受（`3C 04 00 00`）。**与 `SetClockSelectId` 不同，它对服务器真实 ID 也有应答**，且不需要 `Token`/`UserId`/`DeviceId`/`DevicePassword`。脚本入口：`minitoo.py clock-reset <id>` |
+| `Channel/SetClockStyle` | `ClockId`, `StyleId` (`int`) | 已发送，**副作用：把设备表盘 ID 置 0** | 发送 `{ClockId:996,StyleId:0}` 后设备推送 `04 BD 55 2A 00000000`；需随后用 `Channel/ResetClock` 恢复 ID |
+| `Draw/ExitSync` / `Photo/Enter` / `Channel/GetClockInfo` / `Sys/GetConf` / `Channel/GetOnOffScreen` | — | 已发送，设备无应答 | 均属于 `DeviceAndServerCmd`/`ServerAndBlueCommand`（`BaseParams.java:131-133` 会把同一 JSON 同时发给设备），但在 MiniToo 上未观察到任何应答或画面变化 |
 
 ### 4.2 原生二进制控制命令
 
@@ -132,7 +135,16 @@ MiniToo 像素涂鸦（单帧与多帧）均走此链路，发送后硬件**自�
 | 查询当前表盘 ID | `0xBD` | `[0x2A]` | 主动查询无应答；**切换表盘后设备主动推送** | `SPP_SECOND_GET_CLOCK_ID_INFO (42)`；推送帧 `04 BD 55 2A <clockId:u32LE>`（`g.java:723-727`） |
 | 屏幕方向 设置 / 查询 | `0xBD` | `[0x23, dir]` / `[0x23, 0xFF]` | **查询无应答（疑似不支持）** | `SPP_SECOND_SET_SCREEN_DIR_CFG (35)`；`CmdManager.a3(dir)` / `l0()`；取值 `0..3` 对应 App 四个选项（`LightSettingsFragment.H2()`），角度语义未验证 |
 | 屏幕镜像 设置 / 查询 | `0xBD` | `[0x24, 0\|1]` / `[0x24, 0xFF]` | **查询无应答（疑似不支持）** | `SPP_SECOND_SET_SCREEN_MIRROR_CFG (36)`；`CmdManager.b3(byte)` / `m0()` |
-| 退出涂鸦 / 自定义显示 | `0x5A` | 空 | 已发送，无应答、画面未变 | `SPP_DRAWING_PAD_EXIT (90)`；原 App 离开像素涂鸦页时发送（`DesignSendModel.setDrawingPadExit()` → `CmdManager.j2()`） |
+| 退出涂鸦 / 自定义显示 | `0x5A` | 空 | 已发送（含“绘图板预览态”重试），无应答、画面未变 | `SPP_DRAWING_PAD_EXIT (90)`；原 App 离开像素涂鸦页时发送（`DesignSendModel.setDrawingPadExit()` → `CmdManager.j2()`） |
+| 停止发送 GIF | `0x1A` | 空 | 已发送，无应答、画面未变 | `SPP_STOP_SEND_GIF (26)` |
+| 退出 LED 电影 | `0x6E` | `[0]` / `[1]` | 已发送，无应答、画面未变 | `SPP_DRAWING_CTRL_MOVIE_PLAY (110)`；`u.java:590-593` 在收到该命令时记录“退出LED电影”，`CmdManager.g1(boolean)` 为发送侧 |
+| 停止发送图片 | `0x8F` | `[0x02]` | 已发送，无应答、画面未变 | 原 App `CmdManager.D3()`（“stopSendPicture”）发的就是 `0x8F [02]` |
+| 重置 I 帧 | `0x3E` | 空 | 已发送，无应答、画面未变 | `SPP_MOVE_RESET_IFRAME (62)` |
+| 盒子模式切到时钟 | `0x45` | `[0,0,0,0,0,0]` | 已发送，无应答、画面未变 | `SPP_SET_BOX_MODE (69)`；`SppProc$LIGHT_MODE.CLOCK = 0`，`CmdManager.t2(CLOCK)` 即该负载 |
+| 切换工作模式（BT） | `0x05` | `[0]` | 已发送，无应答、画面未变 | `SPP_CHANGE_MODE (5)`，`0=BT` |
+| 设置 GIF 类型 | `0xBD` | `[0x13, 0x01]` | 已发送，设备返回 `BD 55 13 01 05 00`（节流 5 ms），画面未变 | `SPP_SECOND_SET_GIF_TYPE (19)`；原 App 连接时发送（`CmdManager.V()`） |
+| 设置 App BR 密码 | `0x27` | `[0x02]` | 已发送，设备返回 `27 55 01 04 08 06 09`，画面未变 | `SPP_SET_APP_BR_PASSWORD (39)`；原 App 连接末尾发送（`DeviceInfoModel.a()`） |
+| 查询电源频道 | `0x8A` | `[0]` / `[1]` | 已发送，无应答（无状态探针） | `SPP_SET_POWER_CHANNEL (138)`；`CmdManager.g0()`（`{0}`）与 `CmdManager.W2(int)`（`{1,channel}`） |
 | 设置 / 查询连接标志 | `0xAF` / `0x1E` | `[0\|1]` / 空 | **无应答；`0xAF 01` 后设备进入息屏** | `SPP_SET_CONNECTED_FLAG (175)` / `SPP_GET_CONNECTED_FLAG (30)`；原 App 连接成功后发 `0xAF 01`（`u.java:64-70`）。副作用未确认，**暂不使用** |
 | 息屏 / 亮屏（补记） | `0xBD` | `[0x2F, 0\|1]` | **Mac 实机验证通过（含肉眼）** | 读回 `2f00` → `2f01`；亮起后仍显示自定义图 |
 

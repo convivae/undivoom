@@ -696,6 +696,12 @@ def main() -> None:
     s_cl = sub.add_parser("clock-list", help="Send Channel/DeviceGetMyClock with a ClockList")
     s_cl.add_argument("clock_ids", help="Comma-separated clock ids")
 
+    s_cr = sub.add_parser(
+        "clock-reset",
+        help="Switch clock via Channel/ResetClock (device-acknowledged; pushes 0xBD 0x2A)",
+    )
+    s_cr.add_argument("clock_id", type=int)
+
     s_time = sub.add_parser("time", help="Sync the device clock (0x18); default: this Mac's local time")
     s_time.add_argument("datetime", nargs="?", default=None, help="YYYY-MM-DD HH:MM:SS (local)")
 
@@ -819,6 +825,15 @@ def main() -> None:
             wire = client.send_json({"Command": "Channel/DeviceGetMyClock", "ClockList": ids})
             print(f"-> {wire.hex()}")
             print_frames(client.drain_frames(1.5))
+        elif args.cmd == "clock-reset":
+            wire = client.send_json({"Command": "Channel/ResetClock", "ClockId": args.clock_id})
+            print(f"-> {wire.hex()}")
+            frames = client.drain_frames(1.5)
+            print_frames(frames)
+            for f in frames:
+                data = f.get("data", b"")
+                if f.get("acked_cmd") == CMD_EXT and len(data) >= 5 and data[0] == EXT_GET_CLOCK_ID_INFO:
+                    print(f"device clock id = {struct.unpack_from('<I', data, 1)[0]}")
         elif args.cmd == "time":
             dt = (
                 datetime.datetime.strptime(args.datetime, "%Y-%m-%d %H:%M:%S")
