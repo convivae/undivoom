@@ -558,3 +558,51 @@ python3 scripts/minitoo.py sys-conf --no-write --set SoundEffectMode=1  # 只看
 - **`TextEffect` 无法验证**：App 的歌词 Fragment 不发送任何歌词文本；文本来源不在 `Lyric/*` 通道内，推测来自设备端正在播放的音乐（SD 卡 / 蓝牙音频），属于声音相关范畴，按约定暂缓。
 - **新发现——`Background=20` 会把设备切到图片轮播态**：这是目前**唯一已知的、可由脚本确定性地进入“图片轮播”态**的方法（此前只能靠 App 手动触发）。可用于复现轮播态、验证 `0x9F` + `SetClockSelectId` 恢复配方。
 - 待办：扫描 `Background` 全取值区间，绘制“歌词背景 / 图片轮播”映射表。
+
+## 实验 17：文字通道排查（Mac 独立 + 肉眼）
+
+**会话：`artifacts/evidence/runtime/20261210-132940/text-channels.log`；脚本 `scripts/test_text_channels.py`。**
+
+### 17.1 背景：歌词文字不在 App 侧
+
+全 APK 搜索**没有任何歌词文本解析或推送**（无 `.lrc`、无歌词行解析、无 `Lyric/Send*`）。
+`Lyric/*` 只有 `Background` + `TextEffect` 两个字段；App 的歌词页只是「背景 + 文字效果」设置页。
+→ **设备歌词模式的文字来源在设备端自身**（音乐播放时解析），不播放音乐就没有文字。
+
+### 17.2 弹幕 / 语音文字通道：MiniToo 不渲染
+
+| 命令 | 字段 | 肉眼结果 |
+| --- | --- | --- |
+| `Danmaku/SendBlueText` | `Text`、`TextColor` | **无任何文字**（表盘不变） |
+| `Danmaku/SetBlueConfig` | `Background`、`Color`、`Speed`、`TextSize` | 无可见变化 |
+| `Danmaku/SendFace` | `Index` | 无可见变化 |
+| `Voice/SendText` | `Text`、`TextColor`、`Speed`、`Background`、`NickName` | 无可见变化 |
+| `Danmaku/GetBlueConfig` / `Danmaku/GetConfig` | — | **设备无应答**（无回读） |
+
+只有 `Lyric/Enter` 会切到歌词背景（与实验 16 一致），其余全部无效果。
+
+### 17.3 待测：LED 文字子系统（`0x86` / `0x87`）
+
+源码 `CmdManager` 里另有一套文字渲染命令，尚未验证：
+
+| 命令 | payload | 含义 |
+| --- | --- | --- |
+| `0x86 SPP_SEND_LED_WORD_CMD` | `[1, 字符数, UTF-16LE 字节]` | 发送文字（`B1(String)`） |
+| `0x86` | `[0, value]` | 文字模式（`C1(int)`） |
+| `0x87 SPP_LIEGHT_PHONE_GIF32_WORD_ATTR` | `[2, effect]` | 文字效果 |
+| `0x87` | `[3, a, b, c, d]` | 文字边框 |
+| `0x87` | `[4, size]` | 文字字号 |
+| `0x87` | `[5, r, g, b]` | 文字颜色 |
+
+脚本：`scripts/test_led_word.py`（编码已核对：`HELLO` → `01 05 4800 4500 4c00 4c00 4f00`；`歌词` → `01 02 4c6b cd8b`）。
+
+### 17.4 设备音乐源现状
+
+| 探测 | 结果 |
+| --- | --- |
+| `0x15 SPP_SEND_SD_TF_STATUS` | ACK `04 15 55 00 74` |
+| `0x07 SPP_GET_SD_MUSIC_LIST` | 设备立即回 `0x14 SPP_SEND_SD_LIST_OVER`（**空列表**） |
+| `0x7D SPP_GET_SD_MUSIC_LIST_TOTAL_NUM` | 无应答 |
+| `0xB4 SPP_GET_SD_MUSIC_INFO` | ACK，数据 `00 00 00 00 00 00 00 08 00` |
+
+→ **设备没有可用的本地音乐**，设备端歌词解析需要先有音乐源（SD 卡或 A2DP 推流）。

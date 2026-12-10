@@ -48,9 +48,14 @@
 - [x] `Lyric/GetConfig` 回读成功（`Background` / `TextEffect`）
 - [x] `Lyric/Enter` + `Lyric/SetConfig{Background}` 背景切换**肉眼确认**
 - [x] 发现 `Background=20` → **图片轮播态**（唯一已知的脚本化进入轮播态方法）
+- [x] 排查文字通道：`Danmaku/SendBlueText`、`Danmaku/SetBlueConfig`、`Danmaku/SendFace`、`Voice/SendText` **均不渲染**（实验 17.2）
+- [x] 确认 App 侧无任何歌词文本解析/推送 → 歌词文字来自设备端音乐
+- [x] 确认设备无本地音乐源（`0x07` 返回空列表）
 - [ ] 扫描 `Background` 全取值区间，绘制“歌词背景 / 图片轮播”映射表
-- [ ] 歌词**文本**来源待查（不在 `Lyric/*` 通道；推测来自设备端音乐，属声音范畴，暂缓）
-- 脚本：`scripts/test_lyric.py`
+- [ ] **LED 文字子系统 `0x86`/`0x87` 待验证**（`scripts/test_led_word.py`）——若可用，歌词可按行推送文本实现
+- [ ] 若 `0x86` 也不渲染：改用「歌词渲染成 128×128 帧 → `0x8B` 播放」实现
+- [ ] 备选：用最小音量做真实音乐播放（A2DP 推流）验证设备端歌词解析
+- 脚本：`scripts/test_lyric.py`、`scripts/test_text_channels.py`、`scripts/test_led_word.py`
 
 ### A2 灯光 / 氛围灯
 - [ ] `Channel/GetAmbientLight`、`Channel/GetRGBInfo` 回读
