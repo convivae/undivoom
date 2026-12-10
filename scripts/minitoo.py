@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import math
 import os
@@ -31,6 +32,7 @@ CMD_SET_PLAY_STATUS = 0x0A
 CMD_GET_PLAY_STATUS = 0x0B
 CMD_LIGHT_CURRENT_LEVEL = 0x31
 CMD_LIGHT_ADJUST_LEVEL = 0x32
+CMD_SET_SYSTEM_TIME = 0x18
 CMD_SET_BOX_MODE = 0x45
 CMD_GET_BOX_MODE = 0x46
 CMD_SET_SYSTEM_BRIGHT = 0x74
@@ -39,6 +41,11 @@ CMD_LOCAL_PICTURE = 0x8F
 CMD_EXT = 0xBD
 
 EXT_SET_GIF_TYPE = 0x13
+EXT_SET_SCREEN_DIR = 0x23
+EXT_SET_SCREEN_MIRROR = 0x24
+EXT_GET_SYSTEM_TIME = 0x2E
+EXT_GET_CLOCK_ID_INFO = 0x2A
+EXT_GET_DEVICE_INFO = 0x2B
 EXT_OPEN_SCREEN_CTRL = 0x2F
 EXT_APP_SEND_GIF_START = 0x31
 EXT_APP_SET_VOL = 0x34
@@ -113,6 +120,40 @@ def parse_decoded_frame(frame: bytes) -> dict:
     return info
 
 
+def parse_0x8b_ack(data: bytes) -> tuple[str, int | None]:
+    """Classify a 0x04/0x8B acknowledgement payload.
+
+    u.h(): data[0] == 0x00 -> device asks to send now; data[0] == 0x01 -> retransmit
+    request, with the chunk index as u16LE at data[1:3] (I.K(bArr, 7, false)).
+    """
+    if not data:
+        return ("unknown", None)
+    if data[0] == 0x00:
+        return ("start", None)
+    if data[0] == 0x01 and len(data) >= 3:
+        return ("retransmit", struct.unpack_from("<H", data, 1)[0])
+    return ("unknown", None)
+
+
+def build_set_system_time_payload(dt: datetime.datetime) -> bytes:
+    """CmdManager.X0() payload: [year%100, year//100, month, day, hour, minute, second, weekday].
+
+    weekday follows java.util.Calendar.DAY_OF_WEEK - 1, i.e. Sunday = 0 ... Saturday = 6.
+    """
+    return bytes(
+        [
+            dt.year % 100,
+            dt.year // 100,
+            dt.month,
+            dt.day,
+            dt.hour,
+            dt.minute,
+            dt.second,
+            (dt.weekday() + 1) % 7,
+        ]
+    )
+
+
 def zstd_compress_17(raw_rgb: bytes) -> bytes:
     """Compress raw RGB888 frames using standard Zstandard (level 20, windowLog<=17, with content size)."""
     zstd_bin = shutil.which("zstd")
@@ -138,6 +179,8 @@ def build_0x8b_display_file(frames_rgb: list[bytes], speed_ms: int = 100, text: 
     """Build T3/c.f() 0x25 Zstandard display file for 128x128 RGB888 frames."""
     if not frames_rgb:
         raise ValueError("frames_rgb cannot be empty")
+    if len(frames_rgb) > 255:
+        raise ValueError(f"frame count {len(frames_rgb)} exceeds the u8 header field (max 255)")
     expected_frame_len = 128 * 128 * 3
     for idx, f in enumerate(frames_rgb):
         if len(f) != expected_frame_len:
@@ -158,6 +201,7 @@ def build_0x8b_display_file(frames_rgb: list[bytes], speed_ms: int = 100, text: 
 def make_test_frame(pattern: str, variant: int = 0) -> bytes:
     """Generate a 128x128 flat row-major RGB888 test frame."""
     buf = bytearray(128 * 128 * 3)
+    lcg = (variant * 2654435761 + 12345) & 0x7FFFFFFF
     for y in range(128):
         for x in range(128):
             i = (y * 128 + x) * 3
@@ -176,6 +220,24 @@ def make_test_frame(pattern: str, variant: int = 0) -> bytes:
                     r, g, b = (255, 255, 255)
                 else:
                     r, g, b = (0, 0, 0)
+            elif pattern == "orient":
+                # Asymmetric corner markers to verify orientation and RGB channel order.
+                if x < 2 or x >= 126 or y < 2 or y >= 126:
+                    r, g, b = (255, 255, 255)
+                elif x < 40 and y < 40:
+                    r, g, b = (255, 0, 0)  # top-left red
+                elif x >= 88 and y < 40:
+                    r, g, b = (0, 255, 0)  # top-right green
+                elif x < 40 and y >= 88:
+                    r, g, b = (0, 0, 255)  # bottom-left blue
+                elif x >= 88 and y >= 88:
+                    r, g, b = (255, 255, 0)  # bottom-right yellow
+                else:
+                    r, g, b = (0, 0, 0)
+            elif pattern == "noise":
+                # Deterministic pseudo-random pixels: compresses poorly, forcing many 0x8B chunks.
+                lcg = (lcg * 1103515245 + 12345) & 0x7FFFFFFF
+                r, g, b = lcg & 0xFF, (lcg >> 8) & 0xFF, (lcg >> 16) & 0xFF
             else:  # gradient
                 r = (x * 2 + variant * 60) % 256
                 g = (y * 2) % 256
@@ -186,36 +248,74 @@ def make_test_frame(pattern: str, variant: int = 0) -> bytes:
     return bytes(buf)
 
 
-def load_image_128_rgb(path: Path) -> bytes:
-    """Convert any image readable by macOS sips into 128x128 RGB888 bytes."""
-    with tempfile.TemporaryDirectory() as td:
-        bmp_path = Path(td) / "out.bmp"
-        subprocess.run(
-            ["sips", "-s", "format", "bmp", "-z", "128", "128", str(path), "--out", str(bmp_path)],
-            capture_output=True,
-            check=True,
-        )
-        bmp = bmp_path.read_bytes()
-    pixel_offset = struct.unpack_from("<I", bmp, 10)[0]
-    width, height = struct.unpack_from("<ii", bmp, 18)
-    bpp = struct.unpack_from("<H", bmp, 28)[0]
-    if abs(width) != 128 or abs(height) != 128 or bpp not in (24, 32):
-        raise RuntimeError(f"Unexpected BMP format: {width}x{height} bpp={bpp}")
-    bytes_per_px = bpp // 8
-    row_stride = ((128 * bytes_per_px + 3) // 4) * 4
-    top_down = height < 0
-    rgb = bytearray(128 * 128 * 3)
-    for y in range(128):
-        src_y = y if top_down else (127 - y)
-        row_start = pixel_offset + src_y * row_stride
-        for x in range(128):
-            p = row_start + x * bytes_per_px
-            b, g, r = bmp[p], bmp[p + 1], bmp[p + 2]
-            dst = (y * 128 + x) * 3
-            rgb[dst] = r
-            rgb[dst + 1] = g
-            rgb[dst + 2] = b
-    return bytes(rgb)
+def load_frames_128_rgb(path: Path, max_frames: int = 1, stretch: bool = False) -> list[bytes]:
+    """Decode an image or animation into 128x128 RGB888 frames (top-down rows) using ffmpeg."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("ffmpeg binary not found in PATH")
+    scale = (
+        "scale=128:128"
+        if stretch
+        else "scale=128:128:force_original_aspect_ratio=decrease,"
+        "pad=128:128:(ow-iw)/2:(oh-ih)/2:black"
+    )
+    proc = subprocess.run(
+        [
+            ffmpeg,
+            "-v",
+            "error",
+            "-i",
+            str(path),
+            "-vf",
+            scale,
+            "-frames:v",
+            str(max_frames),
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-",
+        ],
+        capture_output=True,
+        check=True,
+    )
+    frame_len = 128 * 128 * 3
+    if not proc.stdout or len(proc.stdout) % frame_len:
+        raise RuntimeError(f"Unexpected ffmpeg output size {len(proc.stdout)} bytes for {path}")
+    return [proc.stdout[i : i + frame_len] for i in range(0, len(proc.stdout), frame_len)]
+
+
+def probe_avg_frame_delay_ms(path: Path) -> int | None:
+    """Best-effort average frame interval of an animation source (for --speed auto)."""
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        return None
+    proc = subprocess.run(
+        [
+            ffprobe,
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-count_frames",
+            "-show_entries",
+            "stream=nb_read_frames:format=duration",
+            "-of",
+            "json",
+            str(path),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    try:
+        info = json.loads(proc.stdout)
+        frames = int(info["streams"][0]["nb_read_frames"])
+        duration = float(info["format"]["duration"])
+    except Exception:
+        return None
+    if frames < 2 or duration <= 0:
+        return None
+    return max(25, min(65535, round(duration * 1000 / frames)))
 
 
 def ensure_bridge() -> Path:
@@ -339,8 +439,24 @@ class SPPClient:
                 break
         return out
 
-    def send_0x8b_display(self, display_file: bytes, pacing_ms: float = 10.0) -> None:
-        print(f"1) Sending 0xBD 0x31 pre-start (8 bytes)...")
+    def send_0x8b_display(
+        self,
+        display_file: bytes,
+        pacing_ms: float = 10.0,
+        settle_s: float = 2.0,
+    ) -> dict:
+        """Run 0xBD 0x31 -> 0x8B start -> chunked data, honouring device pacing hints and
+        retransmission requests. Returns transfer statistics."""
+        state: dict = {
+            "total_len": len(display_file),
+            "chunks": 0,
+            "sent_chunks": 0,
+            "retransmit_requests": [],
+            "device_pacing_ms": None,
+            "pacing_ms": pacing_ms,
+            "rx_frames": [],
+        }
+        print("1) Sending 0xBD 0x31 pre-start (8 bytes)...")
         self.send_frame(CMD_EXT, bytes([EXT_APP_SEND_GIF_START]))
         time.sleep(0.05)
 
@@ -354,39 +470,82 @@ class SPPClient:
         )
         if not ack:
             raise RuntimeError("Timed out waiting for 0x8B start ACK (04 8B 55 ...)")
-        print(f"   <- ACK status=0x{ack['status']:02x} data={ack['data'].hex()}")
-        if ack["status"] != 0x55 or not ack["data"] or ack["data"][0] != 0x00:
+        state["rx_frames"].append(ack["raw"].hex())
+        kind, _ = parse_0x8b_ack(ack.get("data", b""))
+        print(f"   <- ACK status=0x{ack['status']:02x} data={ack['data'].hex()} ({kind})")
+        if ack["status"] != 0x55 or kind != "start":
             raise RuntimeError(f"Unexpected 0x8B start ACK: {ack['raw'].hex()}")
 
-        total_chunks = math.ceil(total_len / CHUNK_SIZE)
         chunks = [
             display_file[i * CHUNK_SIZE : (i + 1) * CHUNK_SIZE]
-            for i in range(total_chunks)
+            for i in range(math.ceil(total_len / CHUNK_SIZE))
         ]
-        print(f"3) Sending {total_chunks} chunk(s)...")
-        for idx, chunk in enumerate(chunks):
-            payload = struct.pack("<BIH", 0x01, total_len, idx) + chunk
-            self.send_frame(CMD_NEW_GIF_2020, payload)
-            time.sleep(pacing_ms / 1000.0)
+        state["chunks"] = len(chunks)
+        pending = list(range(len(chunks)))
+        print(f"3) Sending {len(chunks)} chunk(s) at {state['pacing_ms']} ms pacing...")
 
-        # Handle any retransmission requests or BD/13 pacing ACKs briefly.
-        deadline = time.monotonic() + 1.5
-        while time.monotonic() < deadline:
-            f = self.wait_frame(timeout=0.3)
-            if not f:
+        idle_deadline: float | None = None
+        while True:
+            while True:
+                try:
+                    frame = self.frames.get_nowait()
+                except queue.Empty:
+                    break
+                self._handle_0x8b_rx(frame, chunks, pending, state)
+            if pending:
+                idx = pending.pop(0)
+                payload = struct.pack("<BIH", 0x01, total_len, idx) + chunks[idx]
+                self.send_frame(CMD_NEW_GIF_2020, payload)
+                state["sent_chunks"] += 1
+                time.sleep(state["pacing_ms"] / 1000.0)
+                idle_deadline = None
+                continue
+            if idle_deadline is None:
+                idle_deadline = time.monotonic() + settle_s
+            remaining = idle_deadline - time.monotonic()
+            if remaining <= 0:
                 break
-            print(f"   <- RX {f['raw'].hex()}")
-            if (
-                f.get("cmd") == CMD_CHECK
-                and f.get("acked_cmd") == CMD_NEW_GIF_2020
-                and len(f.get("data", b"")) >= 3
-                and f["data"][0] == 0x01
-            ):
-                req_idx = struct.unpack_from("<H", f["data"], 1)[0]
-                if req_idx < len(chunks):
-                    print(f"   -> Retransmitting chunk {req_idx}")
-                    payload = struct.pack("<BIH", 0x01, total_len, req_idx) + chunks[req_idx]
-                    self.send_frame(CMD_NEW_GIF_2020, payload)
+            frame = self.wait_frame(timeout=min(remaining, 0.25))
+            if frame is not None:
+                self._handle_0x8b_rx(frame, chunks, pending, state)
+
+        print(
+            f"4) Done: {state['sent_chunks']} chunk write(s) for {state['chunks']} chunk(s), "
+            f"retransmit requests={state['retransmit_requests']}, "
+            f"device pacing={state['device_pacing_ms']}"
+        )
+        return state
+
+    def _handle_0x8b_rx(
+        self,
+        frame: dict,
+        chunks: list[bytes],
+        pending: list[int],
+        state: dict,
+    ) -> None:
+        state["rx_frames"].append(frame["raw"].hex())
+        if frame.get("cmd") != CMD_CHECK:
+            print(f"   <- RX {frame['raw'].hex()}")
+            return
+        acked = frame.get("acked_cmd")
+        data = frame.get("data", b"")
+        if acked == CMD_NEW_GIF_2020:
+            kind, idx = parse_0x8b_ack(data)
+            if kind == "retransmit" and idx is not None and 0 <= idx < len(chunks):
+                print(f"   <- device requests retransmit of chunk {idx}")
+                state["retransmit_requests"].append(idx)
+                if idx not in pending:
+                    pending.append(idx)
+            else:
+                print(f"   <- RX 0x8B ack {frame['raw'].hex()}")
+        elif acked == CMD_EXT and len(data) >= 4 and data[0] == EXT_SET_GIF_TYPE:
+            interval = struct.unpack_from("<H", data, 2)[0]
+            state["device_pacing_ms"] = interval
+            print(f"   <- device pacing hint {interval} ms")
+            if 0 < interval < 40:
+                state["pacing_ms"] = float(interval)
+        else:
+            print(f"   <- RX {frame['raw'].hex()}")
 
     def close(self) -> None:
         try:
@@ -449,6 +608,23 @@ def run_selftest() -> None:
         [make_test_frame("cross", 0), make_test_frame("blank")], speed_ms=300
     )
     print(f"2-frame 128x128 animation 0x8B display file length: {len(anim_df)} bytes")
+
+    # 3. Verify 0x8B acknowledgement classification and multi-chunk planning.
+    assert parse_0x8b_ack(bytes.fromhex("0001")) == ("start", None)
+    assert parse_0x8b_ack(bytes.fromhex("010500")) == ("retransmit", 5)
+    assert parse_0x8b_ack(b"") == ("unknown", None)
+
+    noise_df = build_0x8b_display_file([make_test_frame("noise")], speed_ms=100)
+    noise_chunks = math.ceil(len(noise_df) / CHUNK_SIZE)
+    print(f"Noise 128x128 0x8B display file length: {len(noise_df)} bytes ({noise_chunks} chunks)")
+    assert noise_chunks > 1, "noise pattern must exercise multi-chunk transfer"
+
+    # 4. Verify the 0x18 time payload layout against an independent weekday source.
+    dt = datetime.datetime(2026, 12, 10, 13, 45, 7)
+    time_payload = build_set_system_time_payload(dt)
+    assert time_payload[:7] == bytes([26, 20, 12, 10, 13, 45, 7])
+    assert time_payload[7] == int(dt.strftime("%w")), "weekday must be Sunday=0"
+
     print("SELFTEST OK")
 
 
@@ -480,18 +656,57 @@ def main() -> None:
     s_scr.add_argument("state", choices=["off", "on", "query"])
 
     s_draw = sub.add_parser("draw-test", help="Send a generated 128x128 test pattern via 0x8B")
-    s_draw.add_argument("--pattern", choices=["solid", "checker", "cross", "gradient", "blank"], default="cross")
+    s_draw.add_argument(
+        "--pattern",
+        choices=["solid", "checker", "cross", "gradient", "blank", "orient", "noise"],
+        default="cross",
+    )
     s_draw.add_argument("--variant", type=int, default=0)
 
     s_anim = sub.add_parser("anim-test", help="Send a 2-frame 128x128 blinking animation via 0x8B")
     s_anim.add_argument("--speed", type=int, default=300, help="Frame interval in ms")
 
-    s_img = sub.add_parser("send-image", help="Resize and send an image file via 0x8B")
+    s_img = sub.add_parser("send-image", help="Send a local image as one 128x128 frame via 0x8B")
     s_img.add_argument("path", type=Path)
+    s_img.add_argument("--stretch", action="store_true", help="Stretch instead of letterboxing to 128x128")
+
+    s_anim = sub.add_parser(
+        "send-anim",
+        help="Send a local image/GIF/video as a multi-frame 0x8B animation",
+    )
+    s_anim.add_argument("path", type=Path)
+    s_anim.add_argument("--frames", type=int, default=24, help="Maximum frames to send (<=255)")
+    s_anim.add_argument(
+        "--speed",
+        default="auto",
+        help="Frame interval in ms, or 'auto' to derive it from the source timing",
+    )
+    s_anim.add_argument("--stretch", action="store_true", help="Stretch instead of letterboxing to 128x128")
 
     s_raw = sub.add_parser("raw", help="Send raw command: raw <cmd_hex> [payload_hex]")
     s_raw.add_argument("cmd_hex")
     s_raw.add_argument("payload_hex", nargs="?", default="")
+
+    sub.add_parser("sync", help="Request the device info push (0xBD 0x2B 0x00) and print all frames")
+    sub.add_parser("clock-id", help="Query the current clock id (0xBD 0x2A)")
+
+    s_cs = sub.add_parser("clock-select", help="Switch clock via Channel/SetClockSelectId")
+    s_cs.add_argument("clock_id", type=int)
+
+    s_cl = sub.add_parser("clock-list", help="Send Channel/DeviceGetMyClock with a ClockList")
+    s_cl.add_argument("clock_ids", help="Comma-separated clock ids")
+
+    s_time = sub.add_parser("time", help="Sync the device clock (0x18); default: this Mac's local time")
+    s_time.add_argument("datetime", nargs="?", default=None, help="YYYY-MM-DD HH:MM:SS (local)")
+
+    s_rot = sub.add_parser("rotate", help="Screen direction via 0xBD 0x23 (0..3, or query)")
+    s_rot.add_argument("value", choices=["0", "1", "2", "3", "query"])
+
+    s_mir = sub.add_parser("mirror", help="Screen mirror via 0xBD 0x24 (0, 1, or query)")
+    s_mir.add_argument("value", choices=["0", "1", "query"])
+
+    s_json = sub.add_parser("json", help="Send an arbitrary SPP_JSON object")
+    s_json.add_argument("object", help='JSON object, e.g. \'{"Command":"Sys/GetConf"}\'')
 
     args = ap.parse_args()
 
@@ -555,8 +770,21 @@ def main() -> None:
             )
             client.send_0x8b_display(df)
         elif args.cmd == "send-image":
-            rgb = load_image_128_rgb(args.path)
-            df = build_0x8b_display_file([rgb], speed_ms=100)
+            frames = load_frames_128_rgb(args.path, max_frames=1, stretch=args.stretch)
+            df = build_0x8b_display_file(frames, speed_ms=100)
+            client.send_0x8b_display(df)
+        elif args.cmd == "send-anim":
+            frames = load_frames_128_rgb(
+                args.path,
+                max_frames=min(args.frames, 255),
+                stretch=args.stretch,
+            )
+            speed = (
+                probe_avg_frame_delay_ms(args.path)
+                if args.speed == "auto"
+                else int(args.speed)
+            )
+            df = build_0x8b_display_file(frames, speed_ms=speed or 100)
             client.send_0x8b_display(df)
         elif args.cmd == "raw":
             cmd_byte = int(args.cmd_hex, 16)
@@ -564,6 +792,62 @@ def main() -> None:
             wire = client.send_frame(cmd_byte, payload)
             print(f"-> {wire.hex()}")
             print_frames(client.drain_frames(1.0))
+        elif args.cmd == "sync":
+            wire = client.send_frame(CMD_EXT, bytes([EXT_GET_DEVICE_INFO, 0x00]))
+            print(f"-> {wire.hex()}")
+            print_frames(client.drain_frames(3.0))
+        elif args.cmd == "clock-id":
+            wire = client.send_frame(CMD_EXT, bytes([EXT_GET_CLOCK_ID_INFO]))
+            print(f"-> {wire.hex()}")
+            frames = client.drain_frames(1.0)
+            print_frames(frames)
+            for f in frames:
+                data = f.get("data", b"")
+                if (
+                    f.get("cmd") == CMD_CHECK
+                    and f.get("acked_cmd") == CMD_EXT
+                    and data[:1] == bytes([EXT_GET_CLOCK_ID_INFO])
+                    and len(data) >= 5
+                ):
+                    print(f"current clock id = {struct.unpack_from('<I', data, 1)[0]}")
+        elif args.cmd == "clock-select":
+            wire = client.send_json({"Command": "Channel/SetClockSelectId", "ClockId": args.clock_id})
+            print(f"-> {wire.hex()}")
+            print_frames(client.drain_frames(1.5))
+        elif args.cmd == "clock-list":
+            ids = [int(x) for x in args.clock_ids.split(",") if x.strip()]
+            wire = client.send_json({"Command": "Channel/DeviceGetMyClock", "ClockList": ids})
+            print(f"-> {wire.hex()}")
+            print_frames(client.drain_frames(1.5))
+        elif args.cmd == "time":
+            dt = (
+                datetime.datetime.strptime(args.datetime, "%Y-%m-%d %H:%M:%S")
+                if args.datetime
+                else datetime.datetime.now()
+            )
+            wire = client.send_frame(CMD_SET_SYSTEM_TIME, build_set_system_time_payload(dt))
+            print(f"-> {wire.hex()} ({dt.isoformat(sep=' ')})")
+            print_frames(client.drain_frames(1.0))
+        elif args.cmd in ("rotate", "mirror"):
+            sub_cmd = EXT_SET_SCREEN_DIR if args.cmd == "rotate" else EXT_SET_SCREEN_MIRROR
+            val = 0xFF if args.value == "query" else int(args.value)
+            wire = client.send_frame(CMD_EXT, bytes([sub_cmd, val]))
+            print(f"-> {wire.hex()}")
+            frames = client.drain_frames(1.0)
+            print_frames(frames)
+            for f in frames:
+                data = f.get("data", b"")
+                if (
+                    f.get("cmd") == CMD_CHECK
+                    and f.get("acked_cmd") == CMD_EXT
+                    and data[:1] == bytes([sub_cmd])
+                    and len(data) >= 2
+                ):
+                    print(f"{args.cmd} value = {data[1]}")
+        elif args.cmd == "json":
+            wire = client.send_json(json.loads(args.object))
+            print(f"-> {wire.hex()}")
+            print_frames(client.drain_frames(1.5))
     finally:
         client.close()
 

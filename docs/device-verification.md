@@ -202,3 +202,31 @@
   - `draw-test --pattern cross`（`0xBD 0x31` + `0x8B` Zstd 66 字节）：用户确认清晰显示白框红十字图案。
   - `screen off / on / query`（`0xBD 0x2F 0x00/0x01/0x02`）：读回 `2f00` → `2f01`。
   - `anim-test --speed 300`（`0x8B` 2 帧 73 字节）：收到 `04 8B 55 00 01` 就绪与 `BD/13` 应答。
+
+## 实验 07：多分片图片投屏（Mac 独立）
+
+**状态：多分片传输、方向、颜色、ffmpeg 解码与等比留边均验证通过；重传路径未触发（未验证）。**
+
+- 脚本新增：设备 pacing 提示采用、发送中/发送后重传请求处理、`draw-test --pattern orient|noise`、`send-image`（ffmpeg 解码，默等比缩放 + 黑边）、`send-anim`（多帧）。
+- 实测（均为 macOS 独立脚本，未使用原 App）：
+
+| 测试 | 显示文件 | 分片 | 设备重传请求 | 用户确认 |
+| --- | --- | --- | --- | --- |
+| `draw-test --pattern orient` | 65 字节 | 1 | 无 | 白色边框、左上红/右上绿/左下蓝/右下黄、中间黑 —— **方向与 RGB 顺序正确** |
+| `draw-test --pattern noise` | 49,172 字节 | 193 | 无 | 用户未留意到该帧（**画面未确认**，仅协议层完成） |
+| `send-image`（200×120 PNG，四角色块 + 噪点） | 25,842 字节 | 101 | 无 | 上下黑色留边、四角颜色正确、噪点质感 —— **多分片画面正确** |
+
+- 设备在传输中返回 `BD 13` pacing 提示 `5 ms`，脚本已采用。
+- **未验证**：设备从未发起重传（`04 8B 55 01 <index:u16LE>`），因此重传实现尚未实机验证。
+- 本地日志：`artifacts/evidence/macos/`（已忽略，不入库）。
+
+## 实验 08：时间同步与表盘切换（Mac 独立）
+
+**状态：协议层已验证（`0x18` 应答成功、`Channel/SetClockSelectId` 后设备推送当前表盘 ID）；画面表现待用户确认。**
+
+- `time`（`0x18`，负载 `[year%100, year/100, month, day, hour, minute, second, weekday]`）：发送本机时间 `2026-12-10 13:15:34 CST`，设备应答 `04 18 55`。
+- `sync`（`BD 2B 00`）：设备推送亮度 `35`、`Sys/DevUpdateConf`（`Time24Flag=1`、`TemperatureMode=0`、`DateFormat=0`、`NotificationSound=0`、`OnOffVolume=1`、`BluetoothAutoConnect=1`、`AutoPowerOff=0`、`LTime=600`、`SProt=0`、`Language=1`；**无 `GyrateAngle`/`MirrorFlag`**）、`Channel/DeviceGetMyClock {StartNum:1, EndNum:100}` 等。
+- `clock-list 1,2,3`（`Channel/DeviceGetMyClock`）：设备无应答。
+- `clock-select 1`（`Channel/SetClockSelectId`）：设备主动推送 `04 BD 55 2A 01000000`（当前表盘 ID = `1`）；单独发送 `BD 2A` 查询则无应答。
+- **待确认**：硬件是否已从自定义图片切换为表盘界面，以及显示时间是否与同步时间一致。
+- **未验证**：可用表盘 ID 集合（设备只向 App 索要列表，ID 来源为服务器 `Channel/MyClockGetList`，离线不可得）；切换回原界面的方式（可用 `0x8B` 自定义图恢复）。

@@ -77,6 +77,9 @@ MiniToo 像素涂鸦（单帧与多帧）均走此链路，发送后硬件**自�
      `01 | totalLen:u32LE | chunkIndex:u16LE | chunkBytes (<=256)`
      - `chunkIndex` 从 `0` 开始递增；如 29 字节空画布整帧为 `1 + 4 + 2 + 29 + 7 = 43` 字节（与 `writePixel 8b 43` 吻合）。
    - **发送节流**：日志在每次接收确认后常见 `BD/13` 返回值 `5`（原 App `DeviceFunction.f17178U0` 默认 `40ms`，实测图片路径约 `5.6ms`）。
+     - `BD 0x13`（`SPP_SECOND_SET_GIF_TYPE`）应答负载为 `13 | 01 | interval:u16LE`；`u.java:879-884` 读取该值并调用 `NewAniSendMode2020.setMode(..., interval)`，**仅当 `interval < 40` 时**覆盖默认节流（`DeviceFunction.java:1978-1982`）。自研客户端应同样采用设备建议值（Mac 实测设备返回 `5`）。
+     - **重传语义（源码确认）**：`u.java:284-296` 对 `0x8B` 应答：`data[0] == 0x00` → 立即发送全部分片；`data[0] == 0x01` → 以 `data[1:3]` 的 **u16LE 分片序号**重传对应分片（`DesignSendModel.resendBlueData(index)` 从分片缓存重发）。
+     - **Mac 独立实测**：193 分片（49,172 字节噪声图）与 101 分片（25,842 字节本地图片）均一次发完，**设备未发起任何重传请求**；重传路径至今未被触发，属未验证项。
 
 ---
 
@@ -105,6 +108,8 @@ MiniToo 像素涂鸦（单帧与多帧）均走此链路，发送后硬件**自�
 | --- | --- | --- | --- |
 | `Channel/SetBrightness` | `Brightness` (`int`) | **Mac 独立脚本实机验证通过** | 极简 `{"Command":"Channel/SetBrightness","Brightness":15}` 即可改硬件亮度，再用 `0x31` 读回确认由 30 → 15 → 35；屏幕明暗变化由用户确认 |
 | `Device/GetStorageStatus` | 无必需业务字段 | **Mac 独立脚本实机验证通过** | 极简 `{"Command":"Device/GetStorageStatus"}` 返回 `04 01 55` + `{"Command":"Device/GetStorageStatus","Full":0}` |
+| `Channel/SetClockSelectId` | `ClockId` (`int`) | **Mac 独立脚本验证（协议层）** | 极简 `{"Command":"Channel/SetClockSelectId","ClockId":1}` 后，设备主动推送 `04 BD 55 2A <clockId:u32LE>`（实测 `1`）。`BaseParams.postSync` 对 `ServerAndBlueCommand` 列表内的命令会在蓝牙架构下额外走 `r.u().D()`（`BaseParams.java:131`），故蓝牙直发有效 |
+| `Channel/DeviceGetMyClock` | `ClockList` (`int[]`) | 已发送，设备无应答 | 设备在 `BD 0x2B` 同步时主动推送 `{"Command":"Channel/DeviceGetMyClock","StartNum":1,"EndNum":100}` 索要列表（`MyClockModel.E()`）；脚本回 `ClockList:[1,2,3]` 后未收到应答 |
 
 ### 4.2 原生二进制控制命令
 
@@ -123,3 +128,24 @@ MiniToo 像素涂鸦（单帧与多帧）均走此链路，发送后硬件**自�
 | 系统亮度 | `0x74` | `[bright]` | 待验证 | `SPP_SET_SYSTEM_BRIGHT (116)` |
 | 切换工作模式 | `0x05` | `[workMode]` | 待验证 | `SPP_CHANGE_MODE`（`0=BT, 1=FM, 2=LineIn, 3=SD, 7=UAC`） |
 | 设置/查询盒子模式 | `0x45` / `0x46` | `[lightMode, ...]` / 空 | `0x46` 无应答 | 实测 MiniToo 对 `0x46` 无返回 |
+| 同步系统时间 | `0x18` | `[year%100, year/100, month, day, hour, minute, second, weekday]` | **Mac 实机验证通过** | `SPP_SET_SYSTEM_TIME`（`CmdManager.X0()`）；`weekday` 为 `Calendar.DAY_OF_WEEK - 1`（周日 = 0）；实测应答 `04 18 55`（无负载）。设备也可通过 `BD 0x2E`（`SPP_GET_SYSTEM_TIME`）主动索要时间（`u.java:987-990`） |
+| 查询当前表盘 ID | `0xBD` | `[0x2A]` | 主动查询无应答；**切换表盘后设备主动推送** | `SPP_SECOND_GET_CLOCK_ID_INFO (42)`；推送帧 `04 BD 55 2A <clockId:u32LE>`（`g.java:723-727`） |
+| 屏幕方向 设置 / 查询 | `0xBD` | `[0x23, dir]` / `[0x23, 0xFF]` | **查询无应答（疑似不支持）** | `SPP_SECOND_SET_SCREEN_DIR_CFG (35)`；`CmdManager.a3(dir)` / `l0()`；取值 `0..3` 对应 App 四个选项（`LightSettingsFragment.H2()`），角度语义未验证 |
+| 屏幕镜像 设置 / 查询 | `0xBD` | `[0x24, 0\|1]` / `[0x24, 0xFF]` | **查询无应答（疑似不支持）** | `SPP_SECOND_SET_SCREEN_MIRROR_CFG (36)`；`CmdManager.b3(byte)` / `m0()` |
+
+### 4.3 设备主动推送的 JSON（`BD 0x2B` 同步触发）
+
+发送 `0xBD [0x2B, 0x00]` 后，设备先回 `04 BD 55 2B <u32LE> <u32LE> <type:u8> <subType:u8>`（`g.v()` 解析），随后推送：
+
+| 推送 `Command` | 关键字段 | 说明 |
+| --- | --- | --- |
+| `Channel/SetBrightness` | `Brightness` | 当前亮度（实测 `35`） |
+| `Sys/DevUpdateConf` | `Time24Flag`, `TemperatureMode`, `DateFormat`, `NotificationSound`, `OnOffVolume`, `BluetoothAutoConnect`, `AutoPowerOff`, `LTime`, `SProt`, `Language` | 设备系统配置（实测 `1,0,0,0,1,1,0,600,0,1`）；**MiniToo 未推送 `GyrateAngle` / `MirrorFlag`** |
+| `Channel/DeviceGetMyClock` | `StartNum`, `EndNum` | 设备索要表盘列表 |
+| `Tomato/GetList` | `FinishFlag` | 番茄钟列表请求 |
+| `TimePlan/GetPlan` | 无 | 日程计划请求 |
+| `Device/GetFileVersion` | `FileType` | 文件/固件版本请求 |
+
+`Sys/GetConf` 在原 App 中是**服务器**接口（`SysConfigModel.f()` 用设备推送的 `Sys/DevUpdateConf` 覆盖服务器返回的同名字段），自研客户端应直接读取设备推送的 `Sys/DevUpdateConf`。
+
+另观察到周期性 `04 F7 55 4E 6F 62 02 1E 84 45 00` 帧（`ack_cmd = 0xF7`，负载含 ASCII `Nob`）；语义未分析，暂不处理。
