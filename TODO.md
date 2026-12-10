@@ -73,7 +73,10 @@
 - [x] **原生歌词注入成功（手机侧，实验 18.6，用户肉眼确认）**：
       伪造数字静音 m4a 的 `title`/`artist` 标签 → `adb push` → 手机 QQ 音乐播放 → 设备**显示文字且随文件切换变化**
       - 交接工具：`scripts/bt_disconnect.swift`（设备同一时间只接受一路连接）
-- [ ] **原生歌词播放器**：按 `.lrc` 时间轴生成静音文件序列并顺序播放（每行只需几十字节 AVRCP 属性，远小于 `0x8B` 画帧）
+- [x] **原生歌词播放器（实验 18.7，用户肉眼确认）**：按 `.lrc` 时间轴生成「每行一个静音文件、文件时长=行时长」的播放列表
+      （`scripts/lyric_native.py --lrc song.lrc`），手机 QQ 音乐顺序播放 → **设备原生歌词正常显示**
+      - 避开限制：QQ 音乐播放中忽略新的 `VIEW` intent（无法脚本化切歌），改用“切歌即换行”
+      - 注意：MediaStore `_id` 顺序与文件名不一致，需按名称排序播放
 - [ ] 扫描 `Background` 全取值区间，绘制“歌词背景 / 图片轮播”映射表
 - [ ] 备选：用最小音量做真实音乐播放（A2DP 推流）验证设备端歌词解析
 - 脚本：`scripts/test_lyric.py`、`scripts/test_text_channels.py`、`scripts/test_led_word.py`

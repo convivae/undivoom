@@ -744,3 +744,33 @@ SDP 响应显示设备广播：`0x1101` SPP、`0x110B` Audio Sink、`0x110D` AVD
   Mac 侧用 Music.app 播放伪造文件、以及 Mac 版 QQ 音乐放歌，设备都**只有背景、没有文字**
 - 依赖音乐 App 读取并上报文件标签（QQ 音乐实测可用）
 - Mac 与手机需交接连接（`scripts/bin/bt_disconnect`）
+
+### 18.7 原生歌词播放器（✅ 顺序播放列表验证通过）
+
+`scripts/lyric_native.py`：把歌词时间轴转成「**每行一个静音文件，文件时长 = 该行显示时长**」的播放列表，
+利用“切歌即换行”避开“无法脚本化切歌”的限制（实测 QQ 音乐播放中会忽略新的 `VIEW` intent）。
+
+流程：
+
+1. 生成：`ffmpeg -f lavfi -i anullsrc -t <行时长> -metadata title=<歌词行> -metadata artist=<歌名> -c:a aac NNN.m4a`
+2. 推送：`adb push` 到 `/sdcard/Music/lyric-run/`，并逐个调 MediaProvider `scan_file` 索引（`_data` 实际为 `/storage/emulated/0/...`）
+3. 播放：手机 QQ 音乐按**文件名顺序**播放整个文件夹
+
+用法：
+
+```bash
+python3 scripts/lyric_native.py --lrc song.lrc --song "海阔天空" --artist BEYOND
+python3 scripts/lyric_native.py --lines "第一句|第二句|第三句" --interval 3
+```
+
+**结果（用户肉眼确认）**：手机本地 7 首歌顺序播放，**歌词正常显示**（含本脚本生成的 4 行测试歌词）。
+
+**结论**：原生歌词方案已闭环——一条命令即可让设备用**自己的歌词引擎**显示任意歌词，
+无需 `0x8B` 画帧，也不依赖 Divoom App。
+
+**注意事项**
+
+- 播放顺序依赖播放器排序：MediaStore 的 `_id` 顺序与文件名**不一致**（实测 `004` 的 id 最小），需按名称排序
+- 换行时机 = 切歌时机；切歌空档未精确测量
+- 设备需处于歌词模式（`Lyric/Enter` / App）；**Mac 侧不可用**（macOS 不作 AVRCP Target）
+- 不依赖手机的回退仍是 `scripts/lyric_show.py`（渲染帧 + `0x8B`）
