@@ -448,3 +448,27 @@ python3 scripts/minitoo.py clock-show 996                # 只切表盘（不先
 | 3 | `--test combo`（`0x9F` + `Channel/SetClockSelectId {ClockId:996}`） | **生效**，立即回到翻页时钟 |
 
 **结论：从相册轮播态回到表盘，最小配方 = `0x9F` + `Channel/SetClockSelectId`，两步缺一不可。**
+
+## 实验 13：屏幕方向/镜像 与 真实 GIF 动画（Mac 独立）
+
+**会话：`artifacts/evidence/runtime/20261210-132940/next-batch.log`；脚本 `scripts/scan_next_batch.py`。**
+
+### 13.1 屏幕方向 / 镜像：不支持
+
+| 命令 | 设备应答 | 画面 |
+| --- | --- | --- |
+| `BD 23 FF` / `BD 24 FF`（查询） | 无应答 | — |
+| `BD 23 01` / `02` / `03` / `00` | 无应答 | **始终是翻页时钟，无任何旋转** |
+| `BD 24 01` / `00` | 无应答 | **无任何镜像** |
+
+**结论：MiniToo 不响应 `SPP_SECOND_SET_SCREEN_DIR_CFG (35)` / `SPP_SECOND_SET_SCREEN_MIRROR_CFG (36)`，方向与镜像在本机型上不可用**（与 `Sys/DevUpdateConf` 推送里始终缺少 `GyrateAngle` / `MirrorFlag` 一致）。
+
+### 13.2 真实 GIF 动画：实机验证通过
+
+- 输入：`artifacts/test-media/test.gif`（ffmpeg `testsrc2`，160×120，10 fps，1 s）。
+- 解码：10 帧 × 49152 字节（128×128 RGB888），`--speed auto` 探测到 100 ms/帧。
+- 显示文件：63365 字节，头部 `25 0a 0064 08 08 0000f77b`（`validCnt=10`、`speed=100`、`rowCnt=8`、`colCnt=8`、`zstdLen=63355`）。
+- 传输：`BD 31` 预启动 → `0x8B` 开始帧 → **248 个分片**，设备节流提示 5 ms，**无重传请求**。
+- **肉眼确认：动画正常播放**（先出现漏斗状画面，随后是彩色动效画面）。
+
+**结论：`send-anim` 的本地 GIF/视频 → 多帧 `0x8B` 链路实机验证通过。**

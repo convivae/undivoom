@@ -134,8 +134,8 @@ MiniToo 像素涂鸦（单帧与多帧）均走此链路，发送后硬件**自�
 | 设置/查询盒子模式 | `0x45` / `0x46` | `[lightMode, ...]` / 空 | `0x46` 无应答 | 实测 MiniToo 对 `0x46` 无返回 |
 | 同步系统时间 | `0x18` | `[year%100, year/100, month, day, hour, minute, second, weekday]` | **Mac 实机验证通过** | `SPP_SET_SYSTEM_TIME`（`CmdManager.X0()`）；`weekday` 为 `Calendar.DAY_OF_WEEK - 1`（周日 = 0）；实测应答 `04 18 55`（无负载）。设备也可通过 `BD 0x2E`（`SPP_GET_SYSTEM_TIME`）主动索要时间（`u.java:987-990`） |
 | 查询当前表盘 ID | `0xBD` | `[0x2A]` | 主动查询无应答；**切换表盘后设备主动推送** | `SPP_SECOND_GET_CLOCK_ID_INFO (42)`；推送帧 `04 BD 55 2A <clockId:u32LE>`（`g.java:723-727`） |
-| 屏幕方向 设置 / 查询 | `0xBD` | `[0x23, dir]` / `[0x23, 0xFF]` | **查询无应答（疑似不支持）** | `SPP_SECOND_SET_SCREEN_DIR_CFG (35)`；`CmdManager.a3(dir)` / `l0()`；取值 `0..3` 对应 App 四个选项（`LightSettingsFragment.H2()`），角度语义未验证 |
-| 屏幕镜像 设置 / 查询 | `0xBD` | `[0x24, 0\|1]` / `[0x24, 0xFF]` | **查询无应答（疑似不支持）** | `SPP_SECOND_SET_SCREEN_MIRROR_CFG (36)`；`CmdManager.b3(byte)` / `m0()` |
+| 屏幕方向 设置 / 查询 | `0xBD` | `[0x23, dir]` / `[0x23, 0xFF]` | **实机验证：不支持** | `SPP_SECOND_SET_SCREEN_DIR_CFG (35)`；`CmdManager.a3(dir)` / `l0()`；取值 `0..3` 对应 App 四个选项（`LightSettingsFragment.H2()`），角度语义未验证 |
+| 屏幕镜像 设置 / 查询 | `0xBD` | `[0x24, 0\|1]` / `[0x24, 0xFF]` | **实机验证：不支持** | `SPP_SECOND_SET_SCREEN_MIRROR_CFG (36)`；`CmdManager.b3(byte)` / `m0()` |
 | 退出涂鸦 / 自定义显示 | `0x5A` | 空 | 已发送（含“绘图板预览态”重试），无应答、画面未变 | `SPP_DRAWING_PAD_EXIT (90)`；原 App 离开像素涂鸦页时发送（`DesignSendModel.setDrawingPadExit()` → `CmdManager.j2()`） |
 | 停止发送 GIF | `0x1A` | 空 | 已发送，无应答、画面未变 | `SPP_STOP_SEND_GIF (26)` |
 | 退出 LED 电影 | `0x6E` | `[0]` / `[1]` | 已发送，无应答、画面未变 | `SPP_DRAWING_CTRL_MOVIE_PLAY (110)`；`u.java:590-593` 在收到该命令时记录“退出LED电影”，`CmdManager.g1(boolean)` 为发送侧 |
