@@ -11,6 +11,9 @@ Protocol facts (App sources + captured connection sequence):
     `ShortRestTime`, `LongRestTime`, `SoundOnOff`, `SoundVolume`, `ImageFileId`, ...).
   * `Tomato/FocusAction {TomatoId, StartTime, EndTime, FocusTime}` starts a focus run,
     `Tomato/FocusDone {TomatoId, StartTime}` ends it.
+  * `Tomato/Start {TomatoId}` (`TomatoModel.p(int)`) is what makes the device enter
+    the tomato timer - without it the list write alone changes nothing on screen
+    (experiment 22, first round).
 
 The test writes ONE temporary item (`TomatoId 999001`, 1-minute work time, sound off)
 and then restores the original two items replayed from `scripts/app_connect_seq.json`,
@@ -143,7 +146,7 @@ try:
         "EstimateTime": 0,
         "TargetDate": 0,
         "TimeCyclerType": 0,
-        "FinishFlag": 1,
+        "FinishFlag": 0,
         "SoundOnOff": 0,
         "SoundSystem": 0,
         "SoundType": 0,
@@ -155,7 +158,12 @@ try:
     time.sleep(args.hold)
 
     start = int(time.time())
-    say("STEP 4 Tomato/FocusAction (start a focus run)  <<< watch the device")
+    say("STEP 4 Tomato/Start (enter the tomato timer for our item)  <<< watch the device")
+    client.send_json({"Command": "Tomato/Start", "TomatoId": TEST_TOMATO_ID})
+    drain(client, 2.5, "Start")
+    time.sleep(args.hold)
+
+    say("STEP 5 Tomato/FocusAction (start a focus run)  <<< watch the device")
     client.send_json({
         "Command": "Tomato/FocusAction",
         "TomatoId": TEST_TOMATO_ID,
@@ -166,7 +174,7 @@ try:
     drain(client, 2.5, "FocusAction")
     time.sleep(args.hold)
 
-    say("STEP 5 Tomato/FocusDone (end the focus run)")
+    say("STEP 6 Tomato/FocusDone (end the focus run)")
     client.send_json({"Command": "Tomato/FocusDone", "TomatoId": TEST_TOMATO_ID, "StartTime": start})
     drain(client, 2.5, "FocusDone")
     time.sleep(2.0)
@@ -174,13 +182,13 @@ try:
     if not args.no_restore:
         originals = original_tomato_frames()
         if originals:
-            say(f"STEP 6 restoring the App's tomato list ({len(originals)} frames)")
+            say(f"STEP 7 restoring the App's tomato list ({len(originals)} frames)")
             for payload in originals:
                 say("   -> " + json.dumps(payload, ensure_ascii=False)[:150])
                 client.send_json(payload)
                 drain(client, 1.5, "restore")
         else:
-            say("STEP 6 skipped: scripts/app_connect_seq.json not found")
+            say("STEP 7 skipped: scripts/app_connect_seq.json not found")
 
     say("restoring the clock face")
     restore_clock(client)
