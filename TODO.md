@@ -43,7 +43,10 @@
 
 ## A. 高可见价值
 
-### A1 歌词显示 `Lyric/*` — ✅ 已完成（实验 16）
+### A1 歌词显示 `Lyric/*` — ✅ 已完成（实验 16 + 17 + 帧渲染方案）
+
+> 设备原生歌词渲染的**真实通道仍未确定**：App 侧无歌词文本解析，所有文字通道在 MiniToo 上都不渲染。
+> 当前可用方案是「渲染成帧 + `0x8B`」。下一步：抓 App 真实显示歌词时的 HCI 流量对照（实验 18）。
 - [x] 提取 App 真实下发的载荷（`Lyric/Enter` → `Lyric/GetConfig` → 多次 `Lyric/SetConfig`）
 - [x] `Lyric/GetConfig` 回读成功（`Background` / `TextEffect`）
 - [x] `Lyric/Enter` + `Lyric/SetConfig{Background}` 背景切换**肉眼确认**
@@ -56,7 +59,7 @@
 - [x] **替代方案已实现**：文字渲染成 128×128 帧 → `0x8B` 播放
   - `scripts/text_render.swift`（CoreText 渲染器，方向/居中/换行已自检）
   - `scripts/lyric_show.py`（支持 `--lines` / `--lrc`，按时间轴重复帧）
-- [ ] **实机验证 `lyric_show.py`**（待用户肉眼确认文字显示效果）
+- [x] **实机验证通过**：三句歌词依次显示、中文正常、居中不溢出（`scripts/lyric_show.py`）
 - [ ] 备选：用最小音量做真实音乐播放（A2DP 推流）验证设备端歌词解析
 - 脚本：`scripts/test_lyric.py`、`scripts/test_text_channels.py`、`scripts/test_led_word.py`
 
