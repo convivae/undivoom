@@ -1,0 +1,182 @@
+# TODO — MiniToo 协议能力待办
+
+> 盘点来源见 [docs/feature-coverage.md](docs/feature-coverage.md)。
+> 逐项验证记录写入 [docs/device-verification.md](docs/device-verification.md)，协议结论写入 [docs/protocol-spec.md](docs/protocol-spec.md)。
+
+## 工作规则
+
+1. **一次只做一项**，做完再开下一项。
+2. 每项完成后：更新 `docs/device-verification.md`（实验记录）+ `docs/protocol-spec.md`（协议结论）+ 本文件勾选，然后 **立即 `git commit` + `git push`**。
+3. 测试前：强杀 App + 关闭手机蓝牙，Mac 独占 SPP（`scripts/minitoo.py` / 各 `scan_*.py` 已内置）。
+4. 测试后：设备回到表盘态（`python3 scripts/minitoo.py restore-clock`）。
+5. 成功分级：**App 发送 → 设备应答 → 协议完成 → 肉眼可见**，四层分开记录，不混为一谈。
+6. 硬件可见结果必须由用户肉眼确认；没有可编程的显示模式回读。
+
+## 禁止 / 暂缓
+
+| 项 | 原因 |
+| --- | --- |
+| `0xAF 01`（`SPP_SET_CONNECTED_FLAG`） | 不在 App 连接序列中，曾与意外黑屏相关 |
+| `0x1E`（`SPP_DEVICE_TO_APP_GIF`） | 无有用响应 |
+| `0x93/0x94/0x95/0x96` 固件升级 | 变砖风险 |
+| `BD 2C` 格式化、`BD 25` 清配置、`Device/ResetAll` | 破坏性 / 语义不清 |
+| 全部声音相关功能 | 用户约定暂缓；如必须测，用最小音量 |
+
+## 已完成基线（勿重复验证）
+
+- [x] 帧编解码 / ACK 解析 / RFCOMM 分片重组
+- [x] 亮度 `Channel/SetBrightness`
+- [x] 屏幕开关与查询 `BD 2F 00/01/02`
+- [x] 时间同步 `0x18`
+- [x] 设备信息同步 `BD 2B 00`、存储状态 `Device/GetStorageStatus`
+- [x] 静态图像 128×128（`0x8B` + `BD 31`），方向与通道顺序已确认
+- [x] 多帧动画 + 真实 GIF/视频输入（`0x8B`）
+- [x] `0x8B` 分片重传（故障注入验证）+ 节流提示 `BD 13`
+- [x] 表盘切换 `Channel/SetClockSelectId`（需先登记表盘列表）
+- [x] 表盘内部 ID 读写 `Channel/ResetClock` / `BD 2A`
+- [x] 系统配置 `Sys/SetConf`（**整份覆盖语义**）+ `Sys/DevUpdateConf` 回读
+- [x] 频道配置 `Channel/SetConfig`
+- [x] 三种显示态的恢复配方（轮播：`0x9F` + `SetClockSelectId`；无信号：仅 `SetClockSelectId`；兜底：36 帧重放）
+- [x] App 连接序列 36 帧还原与重放（已脱敏）
+
+---
+
+## A. 高可见价值
+
+### A1 歌词显示 `Lyric/*`
+- [ ] 提取 App 真实下发的 `Lyric/Enter` / `Lyric/GetConfig` / `Lyric/SetConfig` 载荷（App 日志中已观测 13 次 `SetConfig`）
+- [ ] 复现 `Lyric/GetConfig` 回读，确认字段语义
+- [ ] 用 `Lyric/SetConfig` + `Lyric/Enter` 尝试在屏幕上显示歌词
+- 候选命令：`Lyric/Enter`、`Lyric/GetConfig`、`Lyric/SetConfig`
+- 验证方式：协议应答 + 肉眼
+- 风险：低（只读优先；写入前先 `GetConfig` 备份）
+
+### A2 灯光 / 氛围灯
+- [ ] `Channel/GetAmbientLight`、`Channel/GetRGBInfo` 回读
+- [ ] `Channel/SetAmbientLight`、`Channel/SetRGBInfo` 写入 + 肉眼
+- [ ] `Sys/SetLightFront` / `Sys/SetLightBack` / `Sys/SetLightColor` / `Sys/SetLogo`
+- [ ] 二进制：`0x44 SPP_SET_BOX_COLOR`、`0x45 SPP_SET_BOX_MODE`、`0x46 SPP_GET_BOX_MODE`、`0x49 SPP_SET_MUL_BOX_COLOR`、`0x24 SPP_SYSTEM_TRY_COLOR`
+- 验证方式：肉眼（`0x46` 已探测无差异，需重新确认）
+- 风险：低；每步测完立即恢复原值
+
+### A3 文字 / 滚动字幕
+- [ ] `Sys/GetPixelStyleList` 回读
+- [ ] `Sys/SetText`、`Sys/SetTextDirection`、`Sys/SetPixelStyle`
+- [ ] 二进制：`0x35 SPP_SCROLL`、`0x86 SPP_SEND_LED_WORD_CMD`、`0x87 SPP_LIEGHT_PHONE_GIF32_WORD_ATTR`
+- 验证方式：肉眼
+- 风险：低
+
+### A4 自定义表盘 / 用户自定义
+- [ ] `0x8E SPP_APP_GET_USER_DEFINE_INFO` 回读
+- [ ] `0x8C SPP_APP_NEW_USER_DEFINE2020`、`0x8D SPP_APP_BIG64_USER_DEFINE`
+- [ ] `BD 11/12/14/15/16/17`（按键图、按键功能、用户自定义时间、索引）
+- [ ] `0xB1 SPP_SET_USER_GIF`
+- 验证方式：协议 + 肉眼；与已掌握的 `0x8B` 组合成完整表盘编辑器
+- 风险：中（格式未知，先只读）
+
+---
+
+## B. 实用功能
+
+### B1 闹钟
+- [ ] `Alarm/ListCount`、`Alarm/Get` 回读
+- [ ] `Alarm/Set` / `Alarm/Change` / `Alarm/Del` 写入 + 回读
+- [ ] 二进制：`0x42 SPP_GET_ALARM_TIME_SCENE`、`0x43 SPP_SET_ALARM_TIME_SCENE`、`0x51 SPP_SET_ALARM_TIME_GIF`
+- 备注：`0x42` 已探测无差异，需重新确认
+
+### B2 番茄钟
+- [ ] `Tomato/ListCount`、`Tomato/GetList`（设备已在主动推送）
+- [ ] `Tomato/Set`、`Tomato/Start`、`Tomato/FocusAction`、`Tomato/FocusDone`
+- 备注：读取侧几乎零成本
+
+### B3 定时计划
+- [ ] `TimePlan/ListCount`、`TimePlan/GetPlan`（设备已在主动推送）
+- [ ] `TimePlan/Set` / `TimePlan/Change` / `TimePlan/Close` / `TimePlan/Del`
+- [ ] 二进制：`0x56 SPP_SET_TIME_MANAGE_INFO`、`0x57 SPP_GET_TIME_MANAGE_CTRL`
+
+### B4 睡眠 / 护眼
+- [ ] `Sleep/Get`、`Sleep/Set`
+- [ ] `0x40 SPP_SET_SLEEP_TIME`、`0x41 SPP_SET_SLEEP_SCENE`、`0x79 SPP_SET_SLEEP_CTRL_MODE`、`0xAD/0xAE`、`0x22 SPP_EYE_GUARD_INFO`
+
+### B5 自动关机 / 延时关机
+- [ ] `0xAC SPP_GET_AUTO_POWER_OFF` 回读
+- [ ] `0xAB SPP_SET_AUTO_POWER_OFF`、`Device/GetDelayPowerOff`、`Device/SetDelayPowerOff`、`Sys/SetAPO`
+- 备注：也可走已验证的 `Sys/SetConf` `AutoPowerOff`
+
+### B6 设备名称 / 系统亮度
+- [ ] `Device/SetName`、`0x75 SPP_SET_DEVICE_NAME`
+- [ ] `0x74 SPP_SET_SYSTEM_BRIGHT`（与 `Channel/SetBrightness` 的关系待确认）
+
+### B7 通知（ANCS）
+- [ ] `0x50 SPP_SET_ANDROID_ANCS`、`0x3C SPP_SET_ANCS_NOTICE_PIC`、`0x84 SPP_RESET_NOTIFICATIONS`、`BD 27`
+
+### B8 工具 / 温度 / 天气
+- [ ] `0x59 SPP_GET_DEVICE_TEMP_INFO`、`0x5D/0x5E/0x5F/0x73`
+- [ ] `0x71 SPP_GET_TOOL_INFO`、`0x72 SPP_SET_TOOL_INFO`
+- [ ] `Weather/SendCurrent`、`Weather/Send5Days`、`Weather/SearchCity`
+
+### B9 留言 / 涂鸦
+- [ ] `0x7E SPP_SET_DIVOOM_LEAVE_MSG_GIF`、`0x7F SPP_DEL_LEAVE_MSG_GIF`
+
+### B10 场景 / 律动
+- [ ] `0xA2 SPP_GET_SCENE`（已探测无差异，需重新确认）、`0xA3/0xA4`
+- [ ] `0xB6 SPP_MODIFY_RHYTHM_ITEMS`、`0xB7 SPP_SET_RHYTHM_GIF`
+
+### B11 绘图板（设备端交互）
+- [ ] `0x58 SPP_DRAWING_PAD_CTRL`、`0x5A SPP_DRAWING_PAD_EXIT`
+- [ ] `0x5B SPP_DRAWING_ENCODE_PIC`、`0x5C SPP_DRAWING_ENCODE_PLAY`
+- [ ] `0x6B/0x6C/0x6D/0x6E/0x6F`、`0x3A/0x3B`
+- 备注：`0x5A` 曾测试对回表盘无效
+
+### B12 游戏 / 互动
+- [ ] `0x17 SPP_SEND_GAME_CTRL_INFO`、`0x21 SPP_SEND_GAME_CTRL_KEY_UP_INFO`
+- [ ] `0x34 SPP_SAND_PAINT_CTRL`、`BD 21 SPP_SECOND_TOUCH`
+
+### B13 字体 / 文件信息
+- [ ] `BD 2D SPP_SECOND_GET_FONT_INFO`、`0x7C SPP_LED_UPDATE_FONT_INFO`
+- [ ] `BD 28/29/30/37/38/3A`（各类解码文件信息）
+
+### B14 多设备 / 外设
+- [ ] `0x77 SPP_SET_MUL_DEVICE_CTRL`、`0x89 SPP_SET_PERIPHERALS_DEVICE_CTRL`
+
+---
+
+## C. 未解决的老问题
+
+### C1 `0x8F` 照片 / 相册指定图片显示
+- [ ] 先查 `BD 3A SPP_SECOND_GET_JPEG_PIXEL_FILE_INFO`、`BD 30 SPP_SECOND_GET_ZSTD_DECODE_FILE_INFO`
+- [ ] 核对 `0x8F` 显示文件头是否与 `0x8B` 一样需要 `rowCnt/colCnt` 变体（云相册预览用 `4/4`）
+- [ ] 重新实机验证指定图片是否真的替换画面
+- 现状：18,497 字节 JPEG、73 次发送、起始 ACK 正常，但**未观察到画面替换**
+
+### C2 其他显示文件格式
+- [ ] 依据 `BD 28/29/30/37/38/3A` 判断设备支持哪些解码文件类型
+
+---
+
+## D. 声音相关（暂缓）
+
+> 按用户约定暂缓。如必须测试，使用最小音量。
+
+- [ ] 音乐播放控制：`0x07/0x08/0x09/0x0A/0x11/0x12/0x47/0x7D/0xB4/0xB8/0xB9`、`BD 32/34/36`
+- [ ] FM 收音机：`0x60/0x61/0x63/0x64/0x67/0x68/0x69/0x70`
+- [ ] 语音 / 麦克风：`0x1C`、`0x20`、`0xA1–0xA9`、`0xBB`、`BD 1D/1E/20`
+- [ ] 提示音：`Sys/SetNotifySound`
+
+---
+
+## E. 危险 / 不做
+
+> 仅记录，默认永不执行。
+
+- [ ] `0x93/0x94/0x95/0x96` 固件升级（变砖风险）
+- [ ] `BD 2C SPP_SECOND_DEVICE_FORMAT_FLAG`（格式化）
+- [ ] `BD 25 SPP_SECOND_CLEAR_SYS_CFG`（清配置，语义不清）
+- [ ] `Device/ResetAll`、`Device/DeleteResetAll`（恢复出厂）
+
+---
+
+## 收尾项
+
+- [ ] A/B/C 覆盖到一定程度后，抽取 **Rust core**（帧编解码、ACK、`0x8B` 分片/重传、JSON 命令、表盘/配置、时钟恢复配方）
+- [ ] 原生客户端（Android / macOS）

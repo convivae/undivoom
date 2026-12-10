@@ -6,6 +6,7 @@
 - [基础能力实机验证记录](docs/device-verification.md)
 - [MiniToo 协议规范（静态拆解 + 实机对照）](docs/protocol-spec.md)
 - [协议能力覆盖盘点与未实现功能优先级](docs/feature-coverage.md)
+- [待办清单（逐项推进）](TODO.md)
 - [领域术语](GLOSSARY.md)
 
 当前已提取手机上的 `com.divoom.Divoom` 3.8.50，并确认 MiniToo 控制链路使用经典蓝牙 RFCOMM/SPP。尚未实现正式的控制客户端；`scripts/` 下为 macOS 独立协议测试工具（`spp_bridge.swift` + `minitoo.py`），已在实机上跑通亮度、亮息屏、128×128 静态图/动画、时间同步与表盘切换。
