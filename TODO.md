@@ -43,13 +43,14 @@
 
 ## A. 高可见价值
 
-### A1 歌词显示 `Lyric/*`
-- [ ] 提取 App 真实下发的 `Lyric/Enter` / `Lyric/GetConfig` / `Lyric/SetConfig` 载荷（App 日志中已观测 13 次 `SetConfig`）
-- [ ] 复现 `Lyric/GetConfig` 回读，确认字段语义
-- [ ] 用 `Lyric/SetConfig` + `Lyric/Enter` 尝试在屏幕上显示歌词
-- 候选命令：`Lyric/Enter`、`Lyric/GetConfig`、`Lyric/SetConfig`
-- 验证方式：协议应答 + 肉眼
-- 风险：低（只读优先；写入前先 `GetConfig` 备份）
+### A1 歌词显示 `Lyric/*` — ✅ 已完成（实验 16）
+- [x] 提取 App 真实下发的载荷（`Lyric/Enter` → `Lyric/GetConfig` → 多次 `Lyric/SetConfig`）
+- [x] `Lyric/GetConfig` 回读成功（`Background` / `TextEffect`）
+- [x] `Lyric/Enter` + `Lyric/SetConfig{Background}` 背景切换**肉眼确认**
+- [x] 发现 `Background=20` → **图片轮播态**（唯一已知的脚本化进入轮播态方法）
+- [ ] 扫描 `Background` 全取值区间，绘制“歌词背景 / 图片轮播”映射表
+- [ ] 歌词**文本**来源待查（不在 `Lyric/*` 通道；推测来自设备端音乐，属声音范畴，暂缓）
+- 脚本：`scripts/test_lyric.py`
 
 ### A2 灯光 / 氛围灯
 - [ ] `Channel/GetAmbientLight`、`Channel/GetRGBInfo` 回读

@@ -527,3 +527,34 @@ python3 scripts/minitoo.py sys-conf --no-write --set SoundEffectMode=1  # 只看
 - 设备**不校验分片数据内容**（篡改后无重传请求，推测在 zstd 解码阶段静默失败）。
 - 设备**不需要**客户端节流（0 ms 突发也未触发重传）；`BD 13` 的 5 ms 只是建议值。
 - 客户端实现：收到重传请求后把该 index **插到队首**立即补发（比追加到队尾少一次重复请求）。
+
+## 实验 16：歌词模式 `Lyric/*`（Mac 独立 + 肉眼）
+
+**会话：`artifacts/evidence/runtime/20261210-132940/lyric-test.log`；脚本 `scripts/test_lyric.py`。**
+
+### 16.1 协议侧
+
+| 命令 | 结果 |
+| --- | --- |
+| `Lyric/GetConfig` | **设备应答**：`{"Command":"Lyric/GetConfig","Background":0,"TextEffect":0}` |
+| `Lyric/Enter` | 无 JSON 应答，但**画面进入歌词模式** |
+| `Lyric/SetConfig {Background, TextEffect}` | 无 JSON 应答，**画面背景变化** |
+
+字段只有两个：`Background`（int）、`TextEffect`（int）。App 侧 `LyricBackgroundAdapter` 有约 21 个背景贴图（`lyric_background_1..21`）。
+
+### 16.2 肉眼结果
+
+| 步骤 | 结果 |
+| --- | --- |
+| `Lyric/Enter` | 进入歌词模式（显示歌词背景） |
+| `Background` = 0 / 1 / 2 / 3 / 15 | **背景均变化**，都是歌词背景 |
+| `Background` = 20 | **变成图片轮播**（相册/图片循环播放） |
+| `TextEffect` = 0 / 1 / 2 | **无可见变化**——屏幕上根本没有歌词文字 |
+| 收尾 | 正常回到翻页时钟 996 |
+
+### 16.3 结论
+
+- **歌词背景切换可用**：`Lyric/Enter` + `Lyric/SetConfig{Background}` 实机验证通过（含肉眼）。
+- **`TextEffect` 无法验证**：App 的歌词 Fragment 不发送任何歌词文本；文本来源不在 `Lyric/*` 通道内，推测来自设备端正在播放的音乐（SD 卡 / 蓝牙音频），属于声音相关范畴，按约定暂缓。
+- **新发现——`Background=20` 会把设备切到图片轮播态**：这是目前**唯一已知的、可由脚本确定性地进入“图片轮播”态**的方法（此前只能靠 App 手动触发）。可用于复现轮播态、验证 `0x9F` + `SetClockSelectId` 恢复配方。
+- 待办：扫描 `Background` 全取值区间，绘制“歌词背景 / 图片轮播”映射表。
