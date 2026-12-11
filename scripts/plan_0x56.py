@@ -105,23 +105,46 @@ def pack_frame(frame: bytes) -> bytes:
     return bytes(out)
 
 
-def build_frames(header: bytes, payload: bytes, chunk: int = PACKED_LEN) -> list[bytes]:
-    """`p027c4.h.e()`: cumulative framing, header in front of every frame."""
+def build_frames(header: bytes, payload: bytes, chunk: int = PACKED_LEN,
+                 framing: str = "f") -> list[bytes]:
+    """`p027c4.h.d()` picks one of two framings.
+
+    `e()` - only when `pixelBean.getRowCnt() == 11`: cumulative, every frame repeats
+           the header plus *all* chunks sent so far.
+    `f()` - everything else (the normal case: a single-panel 11x11 image has
+           `rowCnt == 1`): `header + totalLen:u32LE + index:u16LE + chunk`.
+
+    `CmdManager.O2` calls `l(header)`, `o(true)` and `s(true)`; `o(true)` only matters
+    in the non-chunked branch of `f()`, and `i()`/`p()` are never called, so the
+    widths are total length 4 bytes and index 2 bytes (little endian).
+    """
     count = math.ceil(len(payload) / chunk)
     frames: list[bytes] = []
-    accumulated = b""
+    if framing == "e":
+        accumulated = b""
+        offset = 0
+        for index in range(count):
+            size = chunk if index != count - 1 else len(payload) - chunk * index
+            with_header = accumulated + header
+            accumulated = with_header + payload[offset:offset + size]
+            offset += size
+            frames.append(accumulated)
+        return frames
+
+    if framing != "f":
+        raise ValueError(f"unknown framing {framing!r}")
     offset = 0
     for index in range(count):
         size = chunk if index != count - 1 else len(payload) - chunk * index
-        with_header = accumulated + header
-        accumulated = with_header + payload[offset:offset + size]
+        head = header + len(payload).to_bytes(4, "little") + index.to_bytes(2, "little")
+        frames.append(head + payload[offset:offset + size])
         offset += size
-        frames.append(accumulated)
     return frames
 
 
 def build_item(count: int, index: int, start: datetime.datetime, end: datetime.datetime,
-               voice: int, play_mode: int, cycle_mask: int, frames_rgb: list[bytes]) -> list[bytes]:
+               voice: int, play_mode: int, cycle_mask: int, frames_rgb: list[bytes],
+               framing: str = "f") -> list[bytes]:
     header = bytes([
         count & 0xFF, index & 0xFF,
         start.hour & 0xFF, start.minute & 0xFF,
@@ -132,7 +155,7 @@ def build_item(count: int, index: int, start: datetime.datetime, end: datetime.d
         cycle_mask & 0xFF,
     ])
     payload = b"".join(pack_frame(frame) for frame in frames_rgb)
-    return build_frames(header, payload)
+    return build_frames(header, payload, framing=framing)
 
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -150,8 +173,12 @@ ap.add_argument("--index", type=int, default=0, help="item index in the header")
 ap.add_argument("--enable", type=int, choices=[0, 1], default=0,
                 help="0x57 payload sent before the item (0 = enable, 1 = disable)")
 ap.add_argument("--no-enable", action="store_true", help="do not send 0x57 at all")
+ap.add_argument("--framing", choices=["f", "e"], default="f",
+                help="f = header+totalLen+index+chunk (rowCnt != 11); "
+                     "e = cumulative (rowCnt == 11)")
 ap.add_argument("--dry-run", action="store_true", help="print the frames, send nothing")
-ap.add_argument("--wait", action="store_true", help="wait for the window to close")
+ap.add_argument("--watch", type=float, default=30.0,
+                help="seconds to listen for device pushes after sending")
 args = ap.parse_args()
 
 log = LOG.open("a")
@@ -174,9 +201,9 @@ start = now + datetime.timedelta(seconds=args.start_delay)
 end = start + datetime.timedelta(seconds=args.duration)
 image = make_image(args.pattern, parse_color(args.color), parse_color(args.color2))
 frames = build_item(args.count, args.index, start, end, args.voice, args.play_mode,
-                    args.cycle_mask, [image])
+                    args.cycle_mask, [image], framing=args.framing)
 
-say(f"pattern={args.pattern} color={args.color} color2={args.color2} "
+say(f"pattern={args.pattern} color={args.color} color2={args.color2} framing={args.framing} "
     f"window={start.strftime('%H:%M:%S')}..{end.strftime('%H:%M:%S')} "
     f"cycle={args.cycle_mask} play_mode={args.play_mode} voice={args.voice} "
     f"frames={len(frames)} payload={len(frames[0])}B")
@@ -203,12 +230,11 @@ try:
         for response in client.drain_frames(1.5):
             say("   <- " + dump(response))
 
-    say(f"window opens at {start.strftime('%H:%M:%S')} - watch the device")
-    if args.wait:
-        remaining = (end - datetime.datetime.now()).total_seconds() + 10
-        say(f"waiting {remaining:.0f}s for the window to close")
-        time.sleep(max(remaining, 5.0))
-        for response in client.drain_frames(2.0):
+    say(f"window opens at {start.strftime('%H:%M:%S')} - glance at the device")
+    deadline = time.time() + args.watch
+    say(f"listening {args.watch:.0f}s for device pushes")
+    while time.time() < deadline:
+        for response in client.drain_frames(1.5):
             say("   <- " + dump(response))
 finally:
     client.close()
