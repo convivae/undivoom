@@ -4,6 +4,28 @@
 
 ---
 
+## 目录
+
+| 节 | 内容 | 链路 |
+| --- | --- | --- |
+| [1](#1-传输链路与通用帧格式已实机验证) | 传输链路与通用帧格式 | — |
+| [2](#2-0x8b-自定义静态图与动画显示链路) | `0x8B` 自定义静态图与动画显示 | 二进制 |
+| [3](#3-0x8f-本地照片导入链路已观察发送播放选择未闭合) | `0x8F` 本地照片导入 | 二进制 |
+| [4](#4-设备控制命令清单) | 设备控制命令清单 | 混合 |
+| [4.1](#41-0x01-spp_json-通道已实机验证部分指令) | `0x01` JSON 通道 | JSON |
+| [4.2](#42-原生二进制控制命令) | 原生二进制控制命令 | 二进制 |
+| [4.3](#43-设备主动推送的-jsonbd-0x2b-同步触发) | 设备主动推送的 JSON | JSON |
+| [4.4](#44-原生歌词文本通道avrcp-元数据实验-18--186) | 原生歌词文本通道（AVRCP） | AVRCP |
+| [5](#5-定时开关-0x1fspp_set_power_on_off实测) | 定时开关 `0x1F` | 二进制 |
+| [6](#6-工具类-0x71--0x72spp_get_tool_info--spp_set_tool_info实测源码) | 工具类 `0x71`/`0x72` | 二进制 |
+| [7](#7-闹钟-alarmjson实测) | 闹钟 `Alarm/*` | JSON |
+| [8](#8-白噪声-whitenoisejson实测) | 白噪声 `WhiteNoise/*` | JSON |
+| [9](#9-天气-0x5dspp_send_net_temp_info源码实测) | 天气 `0x5D` | 二进制 |
+
+**最容易踩的三个坑**：`Sys/SetConf` 整份覆盖 · `TimePlan` 用当天秒数而 `Alarm` 用 epoch 秒 · `0x57` 极性 `0`=使能。
+
+---
+
 ## 1. 传输链路与通用帧格式（已实机验证）
 
 - **控制链路**：经典蓝牙 RFCOMM/SPP，UUID `00001101-0000-1000-8000-00805F9B34FB`（见 `bluetooth/q.java:16, 83`）。
@@ -194,7 +216,7 @@ MiniToo 像素涂鸦（单帧与多帧）均走此链路，发送后硬件**自�
 
 ---
 
-## 8. 定时开关 `0x1F`（`SPP_SET_POWER_ON_OFF`，实测）
+## 5. 定时开关 `0x1F`（`SPP_SET_POWER_ON_OFF`，实测）
 
 8 个「开关机计划」槽位。App 路径：设备 → 更多 → 定时开关。
 
@@ -214,7 +236,7 @@ MiniToo 像素涂鸦（单帧与多帧）均走此链路，发送后硬件**自�
 | 6 | 星期掩码（同 `hex2To10`：周日→bit6 … 周六→bit0） | 「周一+周五」→ `0x22` |
 | 7–9 | 保留 `0` | — |
 
-## 9. 工具类 `0x71` / `0x72`（`SPP_GET_TOOL_INFO` / `SPP_SET_TOOL_INFO`，实测+源码）
+## 6. 工具类 `0x71` / `0x72`（`SPP_GET_TOOL_INFO` / `SPP_SET_TOOL_INFO`，实测+源码）
 
 ```text
 0x71 [tool]                                 查询
@@ -231,7 +253,7 @@ MiniToo 像素涂鸦（单帧与多帧）均走此链路，发送后硬件**自�
 设备回 `0x72` ACK，`status=0x55`，`data[0]` = type。
 `0x72 [tool,0]` 对 tool 0..7 全部回 `0x55`（8 个槽位都有效）。
 
-## 10. 闹钟 `Alarm/*`（JSON，实测）
+## 7. 闹钟 `Alarm/*`（JSON，实测）
 
 ```json
 {"Command":"Alarm/Set","AlarmId":<int>,"AlarmName":"Time","AlarmTime":<epoch秒>,
@@ -244,7 +266,7 @@ MiniToo 像素涂鸦（单帧与多帧）均走此链路，发送后硬件**自�
 - `AlarmTime` 是 **epoch 秒**（对比 `TimePlan` 用「当天秒数」）。
 - 开关只改 `EnableFlag`，整条记录全量重发。
 
-## 11. 白噪声 `WhiteNoise/*`（JSON，实测）
+## 8. 白噪声 `WhiteNoise/*`（JSON，实测）
 
 ```json
 {"Command":"WhiteNoise/Get"}
@@ -254,7 +276,7 @@ MiniToo 像素涂鸦（单帧与多帧）均走此链路，发送后硬件**自�
 
 `Volume` = 8 个声道音量。App 打开页面即下发 `OnOff:0`（停止）。
 
-## 12. 天气 `0x5D`（`SPP_SEND_NET_TEMP_INFO`，源码+实测）
+## 9. 天气 `0x5D`（`SPP_SEND_NET_TEMP_INFO`，源码+实测）
 
 源码 `CmdManager.N2(NetTemp)`：
 
