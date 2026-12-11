@@ -97,6 +97,7 @@ docs/            # 结论性文档，随每个实验更新
   protocol-spec.md      协议规范（帧格式 + 每条命令的字节布局）
   device-verification.md 实验日志（实验 N.M 编号，按时间追加）
   feature-map.md        App UI 功能 → 协议 总表
+  json-command-inventory.md 命令清单 + 设备侧白名单（别浪费时间探测服务器命令）
   feature-coverage.md   能力盘点与优先级
   bluetooth-investigation.md 第一阶段链路调查
 scripts/         # 研究工具（Python + Swift），不是最终产品
@@ -205,6 +206,7 @@ ACK：`0x04 | <cmd> | 0x55 | data…`。**注意 `TimePlan/*` 系列无 ACK 但�
 | `0x1F` | 开关机计划 | `[01, slot, enable, mode, hour, minute, weekMask, 0,0,0]` |
 | `0x71` / `0x72` | 工具查询/设置 | `0x72 [type, on, …]`；0=秒表 1=记分板 2=噪音 3=倒计时（**分+秒两个字节**）；`0x71 [type]` 回读，倒计时的 flag 极性与写入相反 |
 | `0x9F` | 清显示恢复 | 配合 `Channel/SetClockSelectId` 用 |
+| `Device/GetStorageStatus` | 唯一实测会应答的 JSON 查询 | 其余 `Get*` 静默 |
 | `0x56` | 定时计划（legacy） | 已被 JSON `TimePlan/*` 取代 |
 | `BD 2A` | 读表盘内部 ID | — |
 | `BD 2B 00` | 设备信息同步 | 会触发设备推送 `DeviceGetMyClock` 等，App 必须逐条回答 |
