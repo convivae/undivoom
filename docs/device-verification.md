@@ -923,3 +923,59 @@ python3 scripts/lyric_native.py --lines "第一句|第二句|第三句" --interv
 **结论**：B3 的**触发**必须实现 `p027c4.h` 编码器后走 `0x56`；JSON 路径只会被设备当作「预览」显示一次。
 
 **数据安全**：测试计划已 `TimePlan/Close` + `ListCount 0` 清理，设备回到 App 的「无计划」状态并恢复表盘 996。
+
+## 实验 23.1：HCI 抓到 App 真实计划下发 —— 时间字段是「当天秒数」
+
+**状态：根因已确定（HCI 证据），B3 的 JSON 路径其实是正确路径。**
+
+### 抓包手段（新增能力）
+
+之前的实验只能靠「静态推断 + 手工发帧」，本轮补齐两条实测通道：
+
+1. **Maestro MCP 驱动手机 UI**（`scripts/` 之外，经 pi 的 MCP、`maestro mcp`）：
+   可以读取无障碍元素树（`inspect_screen`）、按坐标/文字点击、输入文本、截图。
+   关键前提——**设备上不能有别的 instrumentation 占着 UiAutomation**：
+   本轮被 `dev.toplayer.app/.DevInstrumentation` 占用，导致 Maestro driver 与
+   历史 `uiautomator dump` 一律失败（`UiAutomationService ... already registered!` / exit 137）。
+   `kill` 掉该进程后 Maestro 立即正常。
+2. **HCI 抓包窗口**（`scripts/hci_capture.py mark|dump`）：
+   以 btsnoop 记录序号为标记，只解码「标记之后」的帧，避免把连接握手和无关流量混进来。
+   抓包文件：`/data/misc/bluetooth/logs/btsnoop_hci.log`（`persist.bluetooth.btsnoopdefaultmode`
+   在该 ROM 上重启 BT 后会被重置为 `disabled`，但标准日志文件仍在写，可正常使用）。
+
+### 证据：App 连接时下发的计划
+
+App 连接 MiniToo 时，设备推送 `TimePlan/GetPlan`，App 回以（已脱敏）：
+
+```json
+{"Command":"TimePlan/ListCount","ListCount":7,"PlanID":3297600,"TimePlanUpdateTime":1796970113}
+{"Command":"TimePlan/SendOneByOne","ListId":0,"PlanItemClockId":0,"PlanItemType":1,
+ "PlanItemStart":32400,"PlanItemEnd":34200,
+ "PlanItemCycle":[{"Week":1},{"Week":1},{"Week":1},{"Week":1},{"Week":1},{"Week":1},{"Week":1}],
+ "PlanItemFileId":"group1/...","PlanItemVoiceStatus":0}
+… ListId 1..6 …
+```
+
+| 观测 | 值 | 含义 |
+| --- | --- | --- |
+| `PlanItemStart` / `PlanItemEnd` | `32400` / `34200` | **当天秒数** 09:00 / 09:30（不是 epoch 秒） |
+| 其它项 | `52200`=14:30、`59400`=16:30、`86340`=23:59 | 全部落在 `0..86400` |
+| `PlanItemClockId` | `0` | 表盘选择为 0 |
+| `PlanItemType` | `1` | **图片**计划（不是表盘） |
+| `PlanItemFileId` | `group1/M00/...` | 云端图片路径，设备按 fileId 取图 |
+| `PlanItemCycle` | 7×`{"Week":0/1}` | 逐日重复开关 |
+
+### 结论
+
+- **实验 23 的「JSON 路径是 WiFi-only」判断是错误的**。App 连接蓝牙 MiniToo 时用的正是
+  JSON `TimePlan/*`，不是 `0x56`。`0x56` 是旧版/另一分支的路径。
+- **实验 23 触发失败的真正原因是时间字段语义**：我们发了 epoch 秒（约 17.9 亿），
+  远超 `0..86400` 的有效区间，设备自然不会在预期时刻触发。
+- 写入计划时那一次「保存的动画」预览，与时间字段无关，属写入副作用。
+- `scripts/test_timeplan.py` 已改为发送**当天秒数**。
+
+### 仍未闭合
+
+- 尚未用**修正后的当天秒数**做一次实机触发（需要 App 与 Mac 交替占用 SPP）。
+- `0x56` 的编码器（`p027c4.h`）已实现（`scripts/plan_0x56.py`），但仍未观察到任何可见效果；
+  在 JSON 路径确认后，`0x56` 降级为「备选/旧路径」。

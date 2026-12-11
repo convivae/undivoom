@@ -10,7 +10,9 @@ Protocol facts (App sources + captured connection sequence):
     (`WifiPlannerModel`: `ListId`, `PlanItemClockId`, `PlanItemCycle`, `PlanItemFileId`,
     `PlanItemType`, `PlanItemStart`, `PlanItemEnd`, `PlanItemVoiceStatus`).
   * `BluePlannerModel.getTimeStamp("HH:MM")` shows `PlanItemStart` / `PlanItemEnd` are
-    **epoch seconds** of that time today.
+    **seconds since local midnight** (not Unix epoch seconds). HCI capture of the real
+    App connection on 2026-12-11 confirmed `32400` = 09:00 and `59400` = 16:30.
+    Earlier experiments sent epoch seconds (~1.79e9), so their trigger time was invalid.
   * `PlanItemCycle` is a list of 7 `{"Week": bool}` entries (`BluePlannerModel.getDateCycleBean`).
   * The App's real connect payload was `TimePlan/ListCount {ListCount:0, PlanID:0,
     TimePlanUpdateTime:0}` - i.e. no plans.
@@ -142,19 +144,19 @@ try:
                       "TimePlanUpdateTime": 0})
     drain(client, 2.0, "ListCount 0")
 
-    now = int(time.time())
+    now = datetime.datetime.now()
+    start_at = now + datetime.timedelta(seconds=args.delay)
+    end_at = start_at + datetime.timedelta(seconds=args.window)
+    start = start_at.hour * 3600 + start_at.minute * 60 + start_at.second
+    end = end_at.hour * 3600 + end_at.minute * 60 + end_at.second
+    trigger_local = start_at.strftime("%H:%M:%S")
     say(f"STEP 4 write one plan: clock {args.plan_clock_id}, type {args.plan_type}, "
         f"delay {args.delay:.0f}s, window {args.window:.0f}s")
     client.send_json({"Command": "TimePlan/ListCount", "ListCount": 1, "PlanID": PLAN_ID,
-                      "TimePlanUpdateTime": now})
+                      "TimePlanUpdateTime": int(now.timestamp())})
     drain(client, 0.8, "ListCount 1")
 
-    # Compute the trigger time *after* the list write so a short delay is not eaten
-    # by the write itself.
-    start = int(time.time()) + int(args.delay)
-    end = start + int(args.window)
-    trigger_local = datetime.datetime.fromtimestamp(start).strftime("%H:%M:%S")
-    say(f"       trigger at {trigger_local} (epoch {start}..{end})")
+    say(f"       trigger at {trigger_local} (seconds-of-day {start}..{end})")
     client.send_json({
         "Command": "TimePlan/SendOneByOne",
         "ListId": 0,
