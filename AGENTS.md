@@ -107,6 +107,10 @@ scripts/         # 研究工具（Python + Swift），不是最终产品
   minitoo.py           主 CLI：连接、帧收发、显示、表盘、配置、静音
   spp_bridge.swift     macOS RFCOMM 桥（minitoo.py 自动编译到 scripts/bin/）
   capture.py           合并抓包：JSON + 设备回帧 + HCI
+  feature_sweep.py     驱动 App 逐页打开并采样 HCI（UI 摸底盘）
+  sweep_report.py      离线关联 logcat + HCI + FragmentUtils，重建每页流量
+  emit_vectors.py      Rust/Python 差分测试的 Python 参考侧
+  diff_core.py         core 与 Python 管线逐字节 diff
   logcat_capture.py    解析 writeWifiJson / octopus.SppDecodeHolder
   hci_capture.py       按 btsnoop 记录号截取 HCI 窗口
   lyric_show.py        画帧方案显示歌词（无手机回退）
@@ -178,12 +182,26 @@ adb shell svc bluetooth enable
 # 文件：/data/misc/bluetooth/logs/btsnoop_hci.log（AOSP）或 btsnooz_hci.log（Qualcomm）
 ```
 
-**已知坑**：`dev.toplayer.app/.DevInstrumentation` 会独占 UiAutomation，
-导致 Maestro 报 `UiAutomationService ... already registered!`、`uiautomator dump` 被杀。修复：
+**已知坑**：
 
-```bash
-adb shell 'kill <pid>; am force-stop dev.toplayer.app'
-```
+1. `dev.toplayer.app/.DevInstrumentation` 与 Maestro 自带的 `dev.mobile.maestro` 都会独占
+   UiAutomation。**两者与 `uiautomator dump` 互斥**：Maestro 在跑时 `uiautomator dump` 会直接
+   被 `Killed`，而**旧的 `/sdcard/ui.xml` 仍然留在原地**——脚本读到的会是过期界面，非常容易误判
+   「点击无效」。修法：`adb shell 'kill <pid>; am force-stop dev.toplayer.app'`，
+   或者干脆只用 Maestro 的 `inspect_screen` 而不要混用。
+2. HCI 抓包默认关闭。要真正拿到 TX 字节：
+   ```bash
+   adb shell "settings put global bluetooth_btsnoop_default_mode full"
+   adb shell "setprop persist.bluetooth.btsnoopdefaultmode full"
+   adb shell "svc bluetooth disable"; sleep 3; adb shell "svc bluetooth enable"
+   adb shell "dumpsys bluetooth_manager | grep sDefaultSnoopLogSettingAtEnable"  # 应为 full
+   ```
+   验证方式：`stat -c %s` 两次，文件应在增长。
+3. **logcat 不等于全量**：`Blue.SPPService: writePixel <cmd> <len>` 只记录命令和长度，
+   且**部分命令根本不打印**（例如炫音工厂的 `0x6A`）。二进制载荷与这类命令只有 HCI 有。
+4. App 约每 20–40 秒**重发整套握手**（`Device/SetUTC`、`Tomato/*`、`TimePlan/*`、
+   `Channel/DeviceGetMyClock`…），测「某操作发了什么」前必须先采周期基线，否则全是噪声。
+5. App 被 `force-stop` 后重启会**恢复上次页面**，重启后的静置采样会把该页流量算进基线。
 
 ## 8. 协议速查
 

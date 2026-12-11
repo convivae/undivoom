@@ -49,13 +49,13 @@
 | 歌词显示 | `Lyric/Enter`/`GetConfig`/`SetConfig`；文字走 AVRCP Title | ✅ |
 | 早安唤醒 | `Alarm/Set`（`AlarmTime` = epoch 秒） | ✅ |
 | 音乐 | `0x08/09/0A/0B`、`BD 32/34/36` | 📦 |
-| 炫音工厂 | `Mixer/Start`、`Stop`、`Set`、`SetNew` | 📦 |
-| 温馨留言 | `0x7E`（同 `p027c4.h` 编码器）+ `Voice/*` | 📦 |
+| 炫音工厂 | **进入/离开：`0x6A [00,00,01]` / `[00,00,00]`**（HCI 实测，无应答）；音色参数走 `Mixer/*` | 📦 |
+| 温馨留言 | 页面 `WifiVoiceFragment`，**打开不发帧**；`0x7E`（同 `p027c4.h` 编码器）+ `Voice/*` | 📦 |
 | 白噪声 | `WhiteNoise/Get` / `Set{EndStatus,OnOff,Time,Volume[8]}` | ✅ |
 | 定时开关 | `0x1F` 8 槽 | ✅ |
 | 时间安排 | `TimePlan/*`（`PlanItemStart/End` = 当天秒数） | ✅ |
 | 纪念日 | `Memorial/Set` / `Del`（11 字段） | 📦 |
-| 趣味游戏 | `0x17 [gameId]` / `0x21 [gameId]`，ID 1–16，设备端渲染 | 📦 |
+| 趣味游戏 | **列表进出：`0xA0 [01,01]` / `[00,00]`**（实测，回 `04 A0 55`）；进入具体游戏 `0x17 [gameId]` / 抬键 `0x21 [gameId]`，ID 1–16 | 📦 |
 | 像素填色 | `0x8B`（带模板） | ✅（同像素涂鸦链路） |
 | 编辑 | 仅改「更多」页布局，无设备帧 | 🖥 |
 | 秒表 | `0x72 [0, on]`；回读 `0x71 [0]` → `[0, running]` | ✅ |
@@ -70,9 +70,13 @@
 
 ### 通用结论
 
-- **MiniToo 固件只应答一条 JSON 查询**：`Device/GetStorageStatus`。
+- **MiniToo 固件实测只有两条 JSON 查询会应答**：`Device/GetStorageStatus`
+  （→ `{"Full":0}`）和 `Lyric/GetConfig`（→ `{"Background":N,"TextEffect":N}`）。
   其余 `Get*`（含 `Channel/GetOnOffScreen`、`Tools/Get*`、`Photo/GetAlbumList`）全部静默，
   读回要走二进制（`BD 2F`、`0x71`、`Sys/DevUpdateConf`）。
+- **页面打开时通常不发帧**：22 个入口里只有 5 个在打开时发了独有命令，
+  其余要等用户真正操作。详见 [protocol-spec.md §10](protocol-spec.md#10-app-页面级流量特征hci-实测实验-23)。
+- App 约每 20–40 秒**重发整套握手**，测「某操作发了什么」时必须先扣掉这个周期基线。
 - 相册的轮播间隔由 `0x8F` 文件头 `speed:u16BE` 控制；`Photo/SetAlbumConfig` 的
   `SlideshowSpeed` 设备不理。
 - 面板 **160×128**，`rowCnt/colCnt = 像素/16`（8/10）。黑框是物理边框。

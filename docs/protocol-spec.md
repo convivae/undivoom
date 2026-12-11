@@ -21,6 +21,7 @@
 | [7](#7-闹钟-alarmjson实测) | 闹钟 `Alarm/*` | JSON |
 | [8](#8-白噪声-whitenoisejson实测) | 白噪声 `WhiteNoise/*` | JSON |
 | [9](#9-天气-0x5dspp_send_net_temp_info源码实测) | 天气 `0x5D` | 二进制 |
+| [10](#10-app-页面级流量特征hci-实测实验-23) | App 页面级流量特征 | 混合 |
 
 **最容易踩的坑**：`Sys/SetConf` 整份覆盖 · `TimePlan` 用当天秒数而 `Alarm` 用 epoch 秒 · `0x57` 极性 `0`=使能 · 倒计时的分/秒是两字节而非 u16、回读 flag 极性还与写入相反。
 
@@ -219,6 +220,8 @@ App 的「相簿」用它把一张 JPEG 送进设备的相册并轮播。
 | 查询电源频道 | `0x8A` | `[0]` / `[1]` | 已发送，无应答（无状态探针） | `SPP_SET_POWER_CHANNEL (138)`；`CmdManager.g0()`（`{0}`）与 `CmdManager.W2(int)`（`{1,channel}`） |
 | 设置 / 查询连接标志 | `0xAF` / `0x1E` | `[0\|1]` / 空 | **无应答；`0xAF 01` 后设备进入息屏** | `SPP_SET_CONNECTED_FLAG (175)` / `SPP_GET_CONNECTED_FLAG (30)`；原 App 连接成功后发 `0xAF 01`（`u.java:64-70`）。副作用未确认，**暂不使用** |
 | 息屏 / 亮屏（补记） | `0xBD` | `[0x2F, 0\|1]` | **Mac 实机验证通过（含肉眼）** | 读回 `2f00` → `2f01`；亮起后仍显示自定义图 |
+| 炫音工厂 进入 / 退出 | `0x6A` | `[0x00, 0x00, on]` | **HCI 实测（App 侧）；无应答** | 进入「炫音工厂」（`MixerMainFragment`）发 `6A 00 00 01`，离开该页发 `6A 00 00 00`。**只有 HCI 能抓到**：该命令不走 `writePixel` 日志（对比 `0x8B` 等会打印），只看 logcat 会完全漏掉 |
+| 趣味游戏 列表进入 / 退出 | `0xA0` | `[0x01, 0x01]` / `[0x00, 0x00]` | **HCI 实测**：设备应答 `04 A0 55`（空 data） | 进入「趣味游戏」列表（`GameHorizontalMainFragment`）发 `A0 01 01`，返回发 `A0 00 00`。进入**具体某个游戏**仍是 `0x17 [gameId]`（见 4.2 上文），`0xA0` 只表示列表态 |
 
 ### 4.3 设备主动推送的 JSON（`BD 0x2B` 同步触发）
 
@@ -258,7 +261,7 @@ App 的「相簿」用它把一张 JPEG 送进设备的相册并轮播。
 - 需存在 **A2DP 音频会话**，设备才会建立 AVRCP 链路
 - **macOS 不作为 AVRCP Target 应答该设备**（Music.app / Mac 版 QQ 音乐均无文字），原生注入只能在手机侧完成
 - 设备同一时间只接受一路蓝牙连接（Mac 与手机需交接，`scripts/bin/bt_disconnect`）
-- 不依赖手机的回退：`scripts/lyric_show.py`（渲染 128×128 帧 + `0x8B`）
+- 不依赖手机的回退：`scripts/lyric_show.py`（渲染 160×128 帧 + `0x8B`）
 
 ---
 
@@ -369,3 +372,80 @@ ea07 0c 0b 0e 00 28 | 09 04 0a 0d 0a 0d 0a 0d 09 0d ... 06 00 00 00
 ```
 
 总长 90 = 7 + 80 + 3，与 `N=40` 完全吻合。
+
+---
+
+## 10. App 页面级流量特征（HCI 实测，实验 23）
+
+用 Maestro 驱动 App 逐个打开功能页、同时抓 HCI，可以回答「某个功能到底发了什么」。
+**只发 ACK 不等于做了事，只抓 logcat 也不等于抓全了**——结论如下。
+
+### 10.1 App 会周期性重发整套握手（关键干扰项）
+
+App 在**没有任何用户操作**的情况下，约每 20–40 秒重发一次初始化序列：
+
+```text
+Device/SetUTC → Tomato/ListCount → Tomato/SendOneByOne ×2 → Channel/DeviceGetMyClock
+→ TimePlan/ListCount → TimePlan/SendOneByOne ×N → 0x5D 天气 → 0x5F → 0xBD 2F02 → …
+```
+
+**测量任何「某个操作触发了什么」时，必须先把这组命令排除**，否则会误判。
+`scripts/sweep_report.py` 用「静置 50 秒采样到的命令集合」作为周期基线来做这件事。
+
+另：重发时 `TimePlan/SendOneByOne` 会把设备上的 7 条日程计划**每条都重发一遍**，
+所以「计划没有 ACK 但依然生效」是常态。
+
+### 10.2 各页面进入时实际发送的命令
+
+| 页面 | Fragment | 进入时发送 | 应答 |
+| --- | --- | --- | --- |
+| 相簿 | `ImageGridFragment` | `Photo/Enter`、`Device/GetStorageStatus` | 仅 `GetStorageStatus` 回 `{"Full":0}` |
+| 歌词显示 | `LyricMainFragment` | `Lyric/Enter`、`Lyric/GetConfig` | **`GetConfig` 回 `{"Background":N,"TextEffect":N}`** |
+| 白噪声 | `WhiteNoiseMainFragment` | `WhiteNoise/Get`、`WhiteNoise/Set{OnOff:0,...}` | 无 |
+| 炫音工厂 | `MixerMainFragment` | `0x6A [00,00,01]`（离开时 `[00,00,00]`） | 无 |
+| 趣味游戏 | `GameHorizontalMainFragment` | `0xA0 [01,01]`（离开时 `[00,00]`） | `04 A0 55` |
+| 像素涂鸦 | `DesignFragment` | `0xBD`×N、`0x8B`×N | 走 `0x8B` 分块应答 |
+| 私密聊聊 | `ChatEnterFragment` | **无独有命令** | — |
+| 时间安排 | `WIfiPlannerMainFragment` | **无独有命令**（`TimePlan/*` 属周期握手） | — |
+| 纪念日 | `WifiMemorialFragment` | **无独有命令** | — |
+| 温馨留言 | `WifiVoiceFragment` | **无独有命令** | — |
+| 番茄时钟 | `TomatoMainFragment` | 无独有命令（列表在周期握手内） | — |
+| 早安唤醒 / 音乐 / 定时开关 / 秒表 / 倒计时 / 天气预报 / 像素填色 / AI绘画 | 各自 Fragment | **无独有命令** | — |
+
+**「打开页面没帧」是常态，不是不支持**（与 AGENTS.md §6.2 一致）。
+这些页面的协议在用户**真正操作**时才触发，摸底必须点进去操作，不能只看首屏。
+
+### 10.3 每个页面打开后都会发 `0xBD 2F02`
+
+`SPP_SECOND_OPEN_SCREEN_CTRL (47)` 的**查询**分支。App 在切页后刷新一次屏幕开关状态，
+回读 `04 BD 55 2F <0|1>`。自研客户端切页后也可照做，用来确认设备没被熄屏。
+
+### 10.4 歌词外观可完整读写（补充 4.1 的 `Lyric/*` 行）
+
+实测确认 App 与设备的交互是「写后立刻读回」：
+
+```text
+APP→DEV {"Command":"Lyric/Enter"}
+APP→DEV {"Command":"Lyric/GetConfig"}
+DEV→APP {"Command":"Lyric/GetConfig","Background":20,"TextEffect":0}
+
+APP→DEV {"Command":"Lyric/SetConfig","Background":2,"TextEffect":0}
+DEV→APP {"Command":"Lyric/GetConfig","Background":2,"TextEffect":0}   ← 回读即新值
+```
+
+`TextEffect` 实测取值（App 选项 → 值）：`混合=0`、`向上飞出=2`、`无效果=5`。
+`Background` 取 `1..21`（`17..21` 是超宽屏机型专属资源，见 `LyricMainFragment.z2()`），
+`Background=20` 会把设备推进图片轮播态。
+
+**注意**：`Lyric/SetConfig` 的应答就是一条 `Lyric/GetConfig`，所以「写入是否生效」可以直接用回读判定，
+不需要人眼确认——这在显示类命令里很少见。
+
+### 10.5 摸底工具
+
+| 脚本 | 作用 |
+| --- | --- |
+| `scripts/feature_sweep.py` | 驱动 App 逐页打开并采样 HCI，产出每页报告 |
+| `scripts/sweep_report.py` | **离线**关联 logcat（SPP 写日志）与 HCI（完整字节）+ `FragmentUtils` 页面切换，重建每页流量 |
+
+`feature_sweep.py` 的坐标点击会因页面栈漂移而点错，**结果必须用 `sweep_report.py` 的
+`FragmentUtils` 关联来核对**——本次就是靠它发现「点 温馨留言 实际进了 `WifiVoiceFragment`」这类偏差。

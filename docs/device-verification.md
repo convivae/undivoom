@@ -1242,3 +1242,70 @@ MiniToo **自带喇叭**，手机静音/媒体静音对它无效。实测确认�
 早期「ACK 正常但画面不变」的原因就是缺前导帧和文件头。
 
 恢复：`restore-clock`（`0x9F` + `SetClockSelectId`）实测可退出轮播。
+
+---
+
+## 实验 25：「更多」页全量摸底（22 个功能入口）
+
+### 目的
+
+实验 24 是「按功能逐条验证」，本次反过来：**以 App 的 UI 为唯一权威清单**，把「更多」页里
+MiniToo 能看到的每一项都打开一遍，看有没有被漏掉的功能或命令。
+
+### 方法
+
+1. 从 `HomeBeanType` 枚举拿到 App 支持的 34 种功能类型，再以运行时 UI 为准，确认 MiniToo 实际暴露 22 项。
+2. 开 HCI：`setprop persist.bluetooth.btsnoopdefaultmode full` + `settings put global bluetooth_btsnoop_default_mode full`，重启蓝牙后 `sDefaultSnoopLogSettingAtEnable = full`，btsnoop 恢复增长。
+3. Maestro 驱动 + 坐标点击逐项打开；同时后台 `adb logcat -v time` 全量落盘。
+4. **离线重建**：`scripts/sweep_report.py` 用 logcat 的 `FragmentUtils: addFragment X` 作为页面锚点，
+   把 HCI 帧和 SPP 写日志按时间窗口归到具体功能上。
+
+### 为什么必须离线重建
+
+坐标点击并不可靠：本次就出现「点『温馨留言』实际进了 `WifiVoiceFragment`」「点『智能提醒』没命中任何元素」。
+用 `FragmentUtils` 关联后，每一项到底打开了哪个页面是**确定的**，不再依赖我的点击是否命中。
+
+另外踩到两个坑：
+
+- **`uiautomator dump` 与 Maestro 互斥**：Maestro 的 `dev.mobile.maestro` 持有 UiAutomation，
+  `uiautomator dump` 会被 `Killed`，而**旧文件仍留在 `/sdcard/ui.xml`**，导致读到的全是过期界面。
+  本次一开始就是被这个骗了——以为点击无效，其实页面早换了。
+- **App 重启会恢复上次页面**：`am force-stop` 后重启落在上一个 Fragment 上，
+  所以「重启 → 静置采样」会把该页面自己的流量算进周期基线。
+
+### 结果：新增 2 条命令
+
+| 命令 | 负载 | 时机 | 应答 |
+| --- | --- | --- | --- |
+| `0x6A` | `[00,00,01]` / `[00,00,00]` | 进入 / 离开「炫音工厂」（`MixerMainFragment`） | **无** |
+| `0xA0` | `[01,01]` / `[00,00]` | 进入 / 离开「趣味游戏」列表（`GameHorizontalMainFragment`） | `04 A0 55`（空 data） |
+
+`0x6A` 是本次最隐蔽的一条：**它不打印 `writePixel` 日志**（对比 `0x8B`、`0xBD` 都会打印），
+只看 logcat 完全抓不到，只有 HCI 有。
+
+### 结果：确认「打开页面不发帧」是常态
+
+22 项里只有 5 项在打开时发了独有命令（相簿 `Photo/Enter`、歌词 `Lyric/Enter`+`GetConfig`、
+白噪声 `WhiteNoise/Get`+`Set`、炫音工厂 `0x6A`、趣味游戏 `0xA0`）。
+其余（私密聊聊、时间安排、纪念日、温馨留言、早安唤醒、音乐、定时开关、秒表、倒计时、天气预报、
+像素填色、AI绘画、番茄时钟）**打开即静默**，协议在用户真正操作时才触发。
+
+### 结果：`Lyric/SetConfig` 可写且能立即回读
+
+```text
+APP→DEV {"Command":"Lyric/SetConfig","Background":2,"TextEffect":0}
+DEV→APP {"Command":"Lyric/GetConfig","Background":2,"TextEffect":0}
+```
+
+`TextEffect` 实测映射：`混合=0`、`向上飞出=2`、`无效果=5`。
+这意味着歌词背景/文字效果可以由自研客户端控制，且**写入是否有生效有回读可判**，
+不必像纯显示命令那样只能靠人眼。
+
+### 结论
+
+- App 的完整功能面就是这 22 项，**没有遗漏的入口**。
+- 真正漏掉的是**命令**而非功能：`0x6A`、`0xA0` 之前完全不在文档里。
+- 摸底的可复用方法沉淀为 `scripts/feature_sweep.py` + `scripts/sweep_report.py`，结论见
+  [protocol-spec.md §10](protocol-spec.md#10-app-页面级流量特征hci-实测实验-23)。
+- **教训**：只要 App 会周期性重发握手，任何「点一下看发了什么」的实验都必须先测周期基线，
+  否则会把握手噪声误判成功能流量。

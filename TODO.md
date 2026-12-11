@@ -32,12 +32,18 @@
 - [x] 屏幕开关与查询 `BD 2F 00/01/02`
 - [x] 时间同步 `0x18`
 - [x] 设备信息同步 `BD 2B 00`、存储状态 `Device/GetStorageStatus`
-- [x] 静态图像 128×128（`0x8B` + `BD 31`），方向与通道顺序已确认
+- [x] 静态图像 **160×128**（`0x8B` + `BD 31`），方向与通道顺序已确认
 - [x] 多帧动画 + 真实 GIF/视频输入（`0x8B`）
 - [x] `0x8B` 分片重传（故障注入验证）+ 节流提示 `BD 13`
 - [x] 表盘切换 `Channel/SetClockSelectId`（需先登记表盘列表）
 - [x] 表盘内部 ID 读写 `Channel/ResetClock` / `BD 2A`
 - [x] 系统配置 `Sys/SetConf`（**整份覆盖语义**）+ `Sys/DevUpdateConf` 回读
+- [x] 工具类 `0x71`/`0x72`（秒表 / 记分板 / 噪音检测 / 倒计时）读回与写入
+- [x] 定时开关 `0x1F` 8 槽、`TimePlan/*`、`Alarm/Set`、`WhiteNoise/*`
+- [x] 天气 `0x5D`、相簿 `0x8F`（JPEG + 前导帧 + 文件头）
+- [x] 歌词外观 `Lyric/GetConfig` / `SetConfig`（写后可回读）
+- [x] **「更多」页全量摸底**：22 个入口逐个打开，确认无遗漏功能（实验 25）
+- [x] `0x6A` 炫音工厂进出、`0xA0` 趣味游戏列表进出
 - [x] 频道配置 `Channel/SetConfig`
 - [x] 三种显示态的恢复配方（轮播：`0x9F` + `SetClockSelectId`；无信号：仅 `SetClockSelectId`；兜底：36 帧重放）
 - [x] App 连接序列 36 帧还原与重放（已脱敏）
@@ -109,6 +115,9 @@
 ### A4 自定义表盘 / 用户自定义 — ⏸ 只读路径已关闭（实验 21），写入侧暂缓
 - [x] `0x8E`（index 0 / 1）、`BD 15`（用户自定义时间）回读 → **无应答**
 - [x] 文件/字体/解码信息回读 `BD 28/29/2D/30/37/38/3A`、`0x97`、`0x9B`、`Device/GetFileVersion` → **全部无应答**
+- [ ] `0x6A` 的语义只能在 App 侧观察到（无应答、不进 `writePixel` 日志）；
+      独立客户端发包时需确认第三个字节 `1/0` 是「开启/关闭」还是「模式号」
+- [ ] `0xA0 [01,01]` 两个字节各自含义未知（推测为「游戏模式 + 进入」）
 - [ ] `0x8C SPP_APP_NEW_USER_DEFINE2020`、`0x8D SPP_APP_BIG64_USER_DEFINE`（格式未知）
 - [ ] `BD 11/12/14/16/17`（按键图、按键功能、用户自定义时间、索引）
 - [ ] `0xB1 SPP_SET_USER_GIF`（`p027c4/h.java` PixelBean 编码）
