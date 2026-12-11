@@ -100,6 +100,7 @@ docs/            # 结论性文档，随每个实验更新
   feature-map.md        App UI 功能 → 协议 总表
   json-command-inventory.md 命令清单 + 设备侧白名单（别浪费时间探测服务器命令）
   command-schemas.md    各功能载荷字段全集（写客户端时先查这里）
+  testing-strategy.md  四层测试策略；改了协议构造器必须跑差分测试
   feature-coverage.md   能力盘点与优先级
   bluetooth-investigation.md 第一阶段链路调查
 scripts/         # 研究工具（Python + Swift），不是最终产品
@@ -267,8 +268,14 @@ python3 scripts/minitoo.py restore-clock --clock-id 996     # 指定表盘
 4. macOS 客户端（IOBluetooth RFCOMM + SwiftUI）。
 5. 需要 AVRCP 的歌词功能在 Android 侧做；macOS 侧用画帧回退方案。
 
-### Rust core 的三条铁律
+### Rust core 的四条铁律
 
 - **黄金测试**：凡有实测帧的，测试直接断言那串 hex；不要只测"能跑通"。
 - **用类型防危险操作**：静音要回读校验、整份配置要输出全字段、破坏性命令不提供封装。
 - **不要在 core 里做 IO**：JPEG 编码、蓝牙连接都留给客户端。
+- **改了协议构造器必须跑 `python3 scripts/diff_core.py`**：core 与已实机验证的 Python
+  管线必须逐字节一致。差分测试已经抓到过 `f32` 提升成 `f64` 导致线上发
+  `31.15999984741211` 而非 `31.16` 的 bug——单元测试测不出这类问题。
+
+  完整检查：`cargo test && cargo clippy --all-targets && cargo doc --no-deps`
+  （前两项零警告是硬要求）+ `python3 scripts/diff_core.py`。

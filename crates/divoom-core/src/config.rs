@@ -73,9 +73,13 @@ pub struct SysConf {
     /// Auto projection / highlight.
     pub high_light: u8,
     /// Latitude for weather.
-    pub latitude: f32,
-    /// Longitude for weather.
-    pub longitude: f32,
+    ///
+    /// `f64`, not `f32`: JSON numbers are doubles, and widening an `f32` to
+    /// `f64` turns `31.16` into `31.15999984741211` on the wire. The differential
+    /// test against the Python harness caught exactly that.
+    pub latitude: f64,
+    /// Longitude for weather. See [`SysConf::latitude`] for why this is `f64`.
+    pub longitude: f64,
     /// Weather location mode.
     pub location_mode: u8,
     /// Weather location city id.
@@ -311,6 +315,19 @@ mod tests {
         let json = conf.to_json().unwrap();
         let back = SysConf::from_json(&json).unwrap();
         assert_eq!(back, conf);
+    }
+
+    #[test]
+    fn floats_are_not_widened_to_long_decimals() {
+        // Regression: latitude/longitude were f32, and serde_json::to_value
+        // widened them to f64, putting 31.15999984741211 on the wire instead of
+        // 31.16. Caught by scripts/diff_core.py against the Python harness.
+        let json = SysConf::default().to_json().unwrap();
+        let text = serde_json::to_string(&json).unwrap();
+        assert!(text.contains(r#""Latitude":31.16"#), "got {text}");
+        assert!(text.contains(r#""Longitude":121.45"#), "got {text}");
+        assert!(!text.contains("31.1599"), "f32 widening leaked");
+        assert!(!text.contains("121.4499"), "f32 widening leaked");
     }
 
     #[test]

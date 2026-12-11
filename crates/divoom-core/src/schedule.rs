@@ -356,8 +356,8 @@ pub struct Alarm {
     pub record_file_id: String,
     /// Seven repeat flags. Index 0 is Sunday.
     pub repeat: [u8; 7],
-    /// FM frequency.
-    pub sound_fm: f32,
+    /// FM frequency. `f64` for the same reason as [`crate::config::SysConf::latitude`].
+    pub sound_fm: f64,
     /// System sound id.
     pub sound_system: u8,
     /// Sound type.
