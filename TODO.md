@@ -132,15 +132,17 @@
 - ⚠️ **进入番茄钟后 20 种协议退出尝试全部失败**（含已验证的轮播态/`0x8B` 路径）；**实体「返回」键可退出**（用户实测），断电重启为最后手段
 - 脚本：`scripts/test_tomato.py`、`scripts/tomato_exit.py`
 
-### B3 定时计划 — ⚠️ JSON 路径只产生预览、不触发（实验 23）
+### B3 定时计划 — ✅ 实机触发成功（实验 23 + 23.1 + 23.2）
 - [x] `TimePlan/GetPlan`：同步时设备**主动推送**（索要计划）
-- [x] `TimePlan/ListCount` + `TimePlan/SendOneByOne` 写入 → 无 ACK，但设备**短暂显示一段保存的动画**后回表盘（预览）
-- [x] 触发验证：写入 2 分钟后**屏幕无变化**、无 `BD 2A` 推送 → **JSON 计划不会按时触发**
-- [x] `0x57 SPP_GET_TIME_MANAGE_CTRL [0]` 回读 → 无应答
-- [ ] **蓝牙路径 `0x56 SPP_SET_TIME_MANAGE_INFO`**（`BluePlannerModel.setTimeManageInfo` → `CmdManager.O2`）：
-      头部已完全明确 `[总数, 序号, 开始时, 开始分, 结束时, 结束分, 0, 声音标志, 播放模式, 周期掩码]` + 像素数据
-- [ ] 前置任务：**逆向 `p027c4/h.java` 编码器**（287 行；同时解锁 `0x8C`/`0x8D` 自定义表盘、`0xB1` 用户 GIF、`0x51` 闹钟 GIF）
-- 脚本：`scripts/test_timeplan.py`
+- [x] `TimePlan/ListCount` + `TimePlan/SendOneByOne` 写入（无 ACK，但生效）
+- [x] **HCI 抓到 App 真实下发**（实验 23.1）：App 对蓝牙 MiniToo 用的就是 JSON `TimePlan/*`，**不是** `0x56`
+- [x] **触发成功**（实验 23.2，用户肉眼确认）：`PlanItemStart/End` 必须是 **0..86400 的当天秒数**
+      （之前发 epoch 秒 → 永不触发，这是此前全部失败的根因）
+- [x] `PlanItemType`：`0`=表盘（`PlanItemClockId`）、`1`=图片（`PlanItemFileId`）、`6`=弹窗
+- [x] `PlanItemCycle` = 7 个 `{"Week":bool}`，与 `0x56` 的周期掩码 `hex2To10` 同源
+- [x] `0x57 SPP_GET_TIME_MANAGE_CTRL` 全程无应答，不是必需的开启步骤
+- [x] 备选路径 `0x56 SPP_SET_TIME_MANAGE_INFO` 编码器已实现（`scripts/plan_0x56.py`），但未观察到效果 → 降级为旧/备选
+- 脚本：`scripts/test_timeplan.py`、`scripts/plan_0x56.py`
 
 ### B4 睡眠 / 护眼
 - [ ] `Sleep/Get`、`Sleep/Set`

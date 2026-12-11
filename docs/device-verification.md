@@ -979,3 +979,43 @@ App 连接 MiniToo 时，设备推送 `TimePlan/GetPlan`，App 回以（已脱�
 - 尚未用**修正后的当天秒数**做一次实机触发（需要 App 与 Mac 交替占用 SPP）。
 - `0x56` 的编码器（`p027c4.h`）已实现（`scripts/plan_0x56.py`），但仍未观察到任何可见效果；
   在 JSON 路径确认后，`0x56` 降级为「备选/旧路径」。
+
+## 实验 23.2：修正后实机触发成功 —— B3 打通 ✅
+
+**状态：用户肉眼确认通过。**
+
+### 操作
+
+```bash
+# 手机蓝牙关闭，Mac 独占 SPP
+python3 scripts/test_timeplan.py --delay 30 --window 600 --plan-clock-id 1084
+```
+
+写入的计划（关键差异：时间字段用**当天秒数**）：
+
+```json
+{"Command":"TimePlan/ListCount","ListCount":1,"PlanID":1,"TimePlanUpdateTime":<epoch>}
+{"Command":"TimePlan/SendOneByOne","ListId":0,"PlanItemClockId":1084,"PlanItemType":0,
+ "PlanItemStart":53106,"PlanItemEnd":53706,
+ "PlanItemCycle":[{"Week":1}×7],"PlanItemFileId":"","PlanItemVoiceStatus":0}
+```
+
+`53106` = 14:45:06 的当天秒数（`14*3600 + 45*60 + 6`）。
+
+### 结果
+
+| 层次 | 结果 |
+| --- | --- |
+| App/客户端发送 | ✅ 帧发出 |
+| 设备协议应答 | ❌ 无 ACK（`ListCount` / `SendOneByOne` / `Close` 均无应答，与实验 23 一致） |
+| 协议完成 | ✅ 无需 ACK |
+| **肉眼可见** | ✅ **设备显示另一页面并持续较长时间，随后回到翻页时钟**（时间到点触发，清理步骤恢复 996） |
+
+### 结论
+
+- **B3 定时计划在蓝牙 MiniToo 上可用**，路径是 JSON `TimePlan/*`。
+- 必要条件：`PlanItemStart` / `PlanItemEnd` 必须是 **0..86400 的当天秒数**。
+- `PlanItemType`：`0` = 表盘（用 `PlanItemClockId`），`1` = 图片（用 `PlanItemFileId`），`6` = 弹窗。
+- `PlanItemCycle` 是 7 个 `{"Week":bool}`，与二进制 `0x56` 的周期掩码 `hex2To10` 同源。
+- 无 ACK 不代表失败；必须依赖肉眼确认。
+- `0x57 SPP_GET_TIME_MANAGE_CTRL` 全程无应答，不是必需的开启步骤。
