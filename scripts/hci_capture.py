@@ -27,7 +27,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from btsnoop_spp import acl_reassembler, parse_rfcomm, read_records, rfcomm_payload  # noqa: E402
 from minitoo import CMD_CHECK, CMD_JSON, StreamFrameParser  # noqa: E402
 
-DEVICE_LOG = "/data/misc/bluetooth/logs/btsnoop_hci.log"
+# Android/Qualcomm stacks name the snoop log differently between builds; try both.
+# `btsnoop_hci.log` is the AOSP name, `btsnooz_hci.log` the Qualcomm/step-OS one.
+DEVICE_LOGS = (
+    "/data/misc/bluetooth/logs/btsnoop_hci.log",
+    "/data/misc/bluetooth/logs/btsnooz_hci.log",
+)
 ROOT = Path(__file__).resolve().parent.parent
 WORK = ROOT / ".build" / "hci"
 MARK = WORK / "mark.json"
@@ -40,12 +45,17 @@ def adb(*args: str) -> str:
 
 
 def pull() -> Path:
+    """Pull whichever snoop log exists. Always replaces the local copy."""
     WORK.mkdir(parents=True, exist_ok=True)
     serial = adb("get-serialno").strip()
-    adb("-s", serial, "pull", DEVICE_LOG, str(PULLED))
-    if not PULLED.exists():
-        raise SystemExit(f"could not pull {DEVICE_LOG}")
-    return PULLED
+    for remote in DEVICE_LOGS:
+        if PULLED.exists():
+            PULLED.unlink()
+        result = subprocess.run(["adb", "-s", serial, "pull", remote, str(PULLED)],
+                                capture_output=True, text=True)
+        if result.returncode == 0 and PULLED.exists():
+            return PULLED
+    raise SystemExit(f"could not pull any of {DEVICE_LOGS}")
 
 
 def count_records(path: Path) -> int:
