@@ -1,25 +1,31 @@
 #!/usr/bin/env python3
-"""Send a photo to a Divoom MiniToo through the `0x8F SPP_LOCAL_PICTURE` path.
+"""Send a photo to a Divoom MiniToo via `0x8F SPP_LOCAL_PICTURE` (the 相簿 path).
 
-This is the "specified image" path used by the App's 相簿 (album) feature. It is
-different from `0x8B`:
+Byte layout verified against a real HCI capture of the App's album send
+(79 frames: 1 preamble + 78 chunks, contiguous indices, reassembled file
+matched the declared length exactly). See docs/protocol-spec.md §3.
 
-- the payload is a **WebP (quality 80)** file, not raw RGB888 and not JPEG;
-- a 12-byte **preamble frame** announces the file length before the chunks;
-- chunks carry their own `01 | totalLen:u32LE | index:u16LE` header.
+Transport:
 
-Reverse-engineered from `BluePhotoModel.o()` / `AbstractC0517e.d()` /
-`p027c4/h.f()`. See docs/protocol-spec.md §3.
+    preamble = 0x8F [00] [fileLen:u32LE]
+    chunk    = 0x8F [01] [fileLen:u32LE] [index:u16LE] [<=256 bytes]
 
-    preamble payload = 00 | len:u32LE | id:u32LE | subIndex:u8 | groups:u8 | groupIndex:u8
-    chunk payload    = 01 | totalLen:u32LE | index:u16LE | up to 256 bytes
+File content (a display file wrapping a JPEG):
 
-`subIndex` selects which of the two files the App sends per photo:
-0 = WebP photo, 1 = Zstandard raw pixels at the device's pixel size.
+    [0]     0x1F    format code (JPEG still photo)
+    [1]     0x01    frame count
+    [2:4]   speed   u16BE ms, album slide interval (App uses 2000)
+    [4]     rowCnt  128 / 16 = 8
+    [5]     colCnt  160 / 16 = 10
+    [6:10]  dataLen u32BE
+    [10:]   JPEG bytes
+
+The MiniToo panel is **160x128**, not 128x128 — `rowCnt`/`colCnt` are the panel
+size divided by 16. That is why the App's album UI says "160*128".
 
 Usage:
-    python3 scripts/send_photo.py path/to/image.png
-    python3 scripts/send_photo.py path/to/image.png --id 1 --quality 80
+    python3 scripts/send_photo.py picture.png
+    python3 scripts/send_photo.py picture.png --speed 3000 --dry-run
 """
 
 from __future__ import annotations
@@ -41,54 +47,49 @@ CMD_LOCAL_PICTURE = 0x8F
 CHUNK_SIZE = 256
 DEFAULT_TARGET = "Divoom MiniToo-Audio-Conv"
 
-# The MiniToo panel is 128x128 (verified through 0x8B). The App's album UI says
-# "160*128", which is the App's generic photo size for other panels.
-PANEL = 128
+PANEL_W, PANEL_H = 160, 128
+FORMAT_JPEG_STILL = 0x1F
 
 
-def to_webp(src: Path, size: int, quality: int) -> bytes:
-    """Letterbox `src` into a square WebP of `size`, quality `quality`.
-
-    ffmpeg (letterbox/resize) -> PNG -> cwebp (encode). Splitting it this way
-    avoids depending on an ffmpeg build with libwebp compiled in.
-    """
-    for tool in ("ffmpeg", "cwebp"):
-        if shutil.which(tool) is None:
-            raise SystemExit(f"{tool} not found (brew install ffmpeg webp)")
+def encode_jpeg(src: Path, width: int, height: int, quality: int = 90) -> bytes:
+    """Letterbox `src` into width x height and return JPEG bytes."""
+    if shutil.which("ffmpeg") is None:
+        raise SystemExit("ffmpeg not found (brew install ffmpeg)")
     with tempfile.TemporaryDirectory() as tmp:
-        png = Path(tmp) / "frame.png"
-        out = Path(tmp) / "frame.webp"
+        out = Path(tmp) / "frame.jpg"
         vf = (
-            f"scale={size}:{size}:force_original_aspect_ratio=decrease,"
-            f"pad={size}:{size}:(ow-iw)/2:(oh-ih)/2:color=black"
+            f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black"
         )
         subprocess.run(
             [
                 "ffmpeg", "-y", "-loglevel", "error",
                 "-i", str(src),
                 "-vf", vf,
+                "-q:v", str(quality),
                 "-frames:v", "1",
-                str(png),
+                str(out),
             ],
-            check=True,
-        )
-        subprocess.run(
-            ["cwebp", "-quiet", "-q", str(quality), str(png), "-o", str(out)],
             check=True,
         )
         return out.read_bytes()
 
 
-def build_preamble(length: int, file_id: int, sub_index: int, groups: int, group_index: int) -> bytes:
-    return struct.pack("<BIBBBB", 0x00, length, file_id, sub_index, groups, group_index)
+def build_display_file(jpeg: bytes, speed_ms: int = 2000, width: int = PANEL_W, height: int = PANEL_H) -> bytes:
+    header = struct.pack(
+        ">BBHBB", FORMAT_JPEG_STILL, 1, speed_ms, height // 16, width // 16
+    ) + struct.pack(">I", len(jpeg))
+    return header + jpeg
 
 
-def build_chunks(payload: bytes) -> list[bytes]:
-    total = len(payload)
-    frames = []
+def build_frames(display_file: bytes) -> list[bytes]:
+    total = len(display_file)
+    frames = [struct.pack("<BI", 0x00, total)]
     for index in range(0, (total + CHUNK_SIZE - 1) // CHUNK_SIZE):
         start = index * CHUNK_SIZE
-        frames.append(struct.pack("<BIB", 0x01, total, index) + payload[start : start + CHUNK_SIZE])
+        frames.append(
+            struct.pack("<BIH", 0x01, total, index) + display_file[start : start + CHUNK_SIZE]
+        )
     return frames
 
 
@@ -97,39 +98,38 @@ def main() -> int:
     parser.add_argument("path", type=Path)
     parser.add_argument("--target", default=DEFAULT_TARGET)
     parser.add_argument("--channel", type=int, default=1)
-    parser.add_argument("--id", type=int, default=0, help="file id (BluePhotoModel.f18076d)")
-    parser.add_argument("--sub-index", type=int, default=0, choices=[0, 1], help="0=WebP, 1=Zstd pixels")
-    parser.add_argument("--quality", type=int, default=80)
-    parser.add_argument("--size", type=int, default=PANEL)
+    parser.add_argument("--speed", type=int, default=2000, help="album slide interval in ms")
+    parser.add_argument("--width", type=int, default=PANEL_W)
+    parser.add_argument("--height", type=int, default=PANEL_H)
+    parser.add_argument("--quality", type=int, default=90, help="ffmpeg -q:v, 2=best .. 31=worst")
     parser.add_argument("--pace", type=float, default=0.006, help="delay between chunks (App uses ~5.5ms)")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
-    payload = to_webp(args.path, args.size, args.quality)
-    groups = 1
-    preamble = build_preamble(len(payload), args.id, args.sub_index, groups, 0)
-    chunks = build_chunks(payload)
-    print(f"webp {len(payload)} bytes -> preamble {preamble.hex()} + {len(chunks)} chunks of {CHUNK_SIZE}")
-
+    jpeg = encode_jpeg(args.path, args.width, args.height, args.quality)
+    display = build_display_file(jpeg, args.speed, args.width, args.height)
+    frames = build_frames(display)
+    print(
+        f"jpeg {len(jpeg)} bytes, display file {len(display)} bytes, "
+        f"{len(frames) - 1} chunks of {CHUNK_SIZE}, rowCnt={args.height // 16} colCnt={args.width // 16}"
+    )
     if args.dry_run:
-        print("first chunk:", chunks[0][:16].hex(), "...")
+        print("preamble:", frames[0].hex())
+        print("chunk 0 :", frames[1][:24].hex(), "...")
         return 0
 
     client = minitoo.SPPClient(args.target, args.channel)
     try:
         print(client.ready_line)
-        client.send_frame(CMD_LOCAL_PICTURE, preamble)
-        time.sleep(0.15)
-        for index, chunk in enumerate(chunks):
-            client.send_frame(CMD_LOCAL_PICTURE, chunk)
-            if index % 20 == 0:
-                pass
-            time.sleep(args.pace)
-        print(f"sent {len(chunks)} chunks")
-        acks = client.drain_frames(1.5)
-        for frame in acks:
-            if frame.get("acked_cmd") == CMD_LOCAL_PICTURE:
-                print(f"  ack 8F status=0x{frame.get('status', 0):02x} data={(frame.get('data') or b'').hex() or '-'}")
+        for frame in frames:
+            client.send_frame(CMD_LOCAL_PICTURE, frame)
+            time.sleep(args.pace if len(frame) > 7 else 0.1)
+        print(f"sent {len(frames)} frames")
+        acks = [f for f in client.drain_frames(2.0) if f.get("acked_cmd") == CMD_LOCAL_PICTURE]
+        bad = [f for f in acks if f.get("status") != 0x55]
+        print(f"acks: {len(acks)} (non-0x55: {len(bad)})")
+        for frame in acks[:3]:
+            print(f"  ack data={(frame.get('data') or b'').hex() or '-'}")
     finally:
         client.close()
     return 0
