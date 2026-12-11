@@ -22,7 +22,7 @@
 | [8](#8-白噪声-whitenoisejson实测) | 白噪声 `WhiteNoise/*` | JSON |
 | [9](#9-天气-0x5dspp_send_net_temp_info源码实测) | 天气 `0x5D` | 二进制 |
 
-**最容易踩的三个坑**：`Sys/SetConf` 整份覆盖 · `TimePlan` 用当天秒数而 `Alarm` 用 epoch 秒 · `0x57` 极性 `0`=使能。
+**最容易踩的坑**：`Sys/SetConf` 整份覆盖 · `TimePlan` 用当天秒数而 `Alarm` 用 epoch 秒 · `0x57` 极性 `0`=使能 · 倒计时的分/秒是两字节而非 u16、回读 flag 极性还与写入相反。
 
 ---
 

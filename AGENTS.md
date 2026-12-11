@@ -103,6 +103,7 @@ scripts/         # 研究工具（Python + Swift），不是最终产品
   lyric_native.py      生成伪造 title 的音频播放列表（AVRCP 原生歌词）
   plan_0x56.py         0x56 定时计划二进制编码器（legacy 路线）
   test_timeplan.py     JSON TimePlan 测试
+  probe_tool_info.py   0x71 工具状态回读探测（自动静音）
   check_doc_anchors.py 校验文档内锚点链接（改标题后跑一下）
 artifacts/       # 本地私有，已 gitignore
 TODO.md          # 逐项待办
@@ -196,7 +197,7 @@ ACK：`0x04 | <cmd> | 0x55 | data…`。**注意 `TimePlan/*` 系列无 ACK 但�
 | `0x8F` | JPEG 单图 | 未确认显示效果 |
 | `0x5D` | 天气 | `[年:u16LE][月][日][时][分][N][N×2 字节][3 字节 0 填充]` |
 | `0x1F` | 开关机计划 | `[01, slot, enable, mode, hour, minute, weekMask, 0,0,0]` |
-| `0x71` / `0x72` | 工具查询/设置 | `0x72 [type, on, args…]`；0=秒表 1=记分板 2=噪音 3=倒计时 |
+| `0x71` / `0x72` | 工具查询/设置 | `0x72 [type, on, …]`；0=秒表 1=记分板 2=噪音 3=倒计时（**分+秒两个字节**）；`0x71 [type]` 回读，倒计时的 flag 极性与写入相反 |
 | `0x9F` | 清显示恢复 | 配合 `Channel/SetClockSelectId` 用 |
 | `0x56` | 定时计划（legacy） | 已被 JSON `TimePlan/*` 取代 |
 | `BD 2A` | 读表盘内部 ID | — |
@@ -213,11 +214,14 @@ ACK：`0x04 | <cmd> | 0x55 | data…`。**注意 `TimePlan/*` 系列无 ACK 但�
 | `WhiteNoise/*` | 白噪声 | `{EndStatus, OnOff, Time, Volume[8]}` |
 | `Tomato/*` | 番茄钟 | 进入后协议无法退出 |
 
-### 最容易踩的三个坑
+### 最容易踩的四个坑
 
 1. **`Sys/SetConf` 是整份覆盖**：漏写字段会被清零。永远 读缓存 → 改一项 → 整份写 → 回读 diff。
 2. **`TimePlan` 用当天秒数，`Alarm` 用 epoch 秒**。两者混用会得到完全错误的时间。
 3. **`0x57` 极性**：`0` = 使能，`1` = 禁用。写计划时根本不需要它。
+4. **同一段协议里字段语义不一致**：倒计时 `0x72` 的 byte2/byte3 是「分」和「秒」两个独立字节
+   （不是 u16），而记分板是真 u16LE；倒计时回读的 flag 极性与写入的 `on` 相反
+   （运行中回 `0`），秒表回读却是有极性（`1`=运行）。**每一处都单独实测，不要类比。**
 
 ## 9. 设备恢复配方
 
