@@ -449,3 +449,16 @@ DEV→APP {"Command":"Lyric/GetConfig","Background":2,"TextEffect":0}   ← 回�
 
 `feature_sweep.py` 的坐标点击会因页面栈漂移而点错，**结果必须用 `sweep_report.py` 的
 `FragmentUtils` 关联来核对**——本次就是靠它发现「点 温馨留言 实际进了 `WifiVoiceFragment`」这类偏差。
+
+报告里的 `(HCI)` 后缀表示「这条命令在 logcat 里没有记录，只有 HCI 有」。
+`0x6A` 就是这样被发现的：
+
+```bash
+python3 scripts/sweep_report.py \
+    --logcat artifacts/sweep/logcat-*.log.gz \
+    --hci artifacts/sweep/hci-*.log.gz
+# 炫音工厂  MixerMainFragment  0x6a(HCI)
+# 趣味游戏  GameHorizontalMainFragment  0xa0×16(HCI)
+```
+
+归档的 `.gz` 证据可以直接喂进去（工具内部透明解压），所以这条结论可离线复现，不需要再动设备。

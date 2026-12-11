@@ -17,10 +17,12 @@ are attributed to the App rather than to whichever page was open.
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import re
 import subprocess
 import sys
+import tempfile
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -85,6 +87,9 @@ class FeatureReport:
     opens: int = 0
     fragments: Counter = field(default_factory=Counter)
     writes: Counter = field(default_factory=Counter)
+    # Commands seen only in HCI: some are never logged by the App at all (0x6A
+    # is the known case), so the logcat view alone would miss them.
+    hci_only: Counter = field(default_factory=Counter)
     hci: list[str] = field(default_factory=list)
 
 
@@ -92,7 +97,9 @@ def parse_logcat(path: Path) -> list[Event]:
     events: list[Event] = []
     # A single day boundary is enough; these captures never span midnight.
     day = 0
-    with path.open(errors="replace") as handle:
+    # Evidence is archived gzipped to keep the worktree small.
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rt", errors="replace") as handle:
         for line in handle:
             match = LOGCAT_TIME.match(line)
             if not match:
@@ -125,12 +132,25 @@ def parse_logcat(path: Path) -> list[Event]:
 
 def parse_hci(path: Path) -> list[tuple[float, str, str]]:
     """Return (time_of_day, direction, decoded) for each captured frame."""
-    result = subprocess.run(
-        [sys.executable, str(ROOT / "scripts" / "btsnoop_spp.py"), str(path), "--tz", "0"],
-        capture_output=True,
-        text=True,
-        timeout=600,
-    )
+    target = path
+    temporary: Path | None = None
+    if path.suffix == ".gz":
+        handle = tempfile.NamedTemporaryFile(suffix=".log", delete=False)
+        with gzip.open(path, "rb") as source, handle:
+            while chunk := source.read(1 << 20):
+                handle.write(chunk)
+        target = Path(handle.name)
+        temporary = target
+    try:
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "btsnoop_spp.py"), str(target), "--tz", "0"],
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+    finally:
+        if temporary:
+            temporary.unlink(missing_ok=True)
     frames = []
     for line in result.stdout.splitlines():
         match = re.match(r"\d{4}-\d{2}-\d{2}T(\d{2}):(\d{2}):(\d{2})\.\d+\+\d{2}:\d{2} (\S+) (.*)", line)
@@ -197,6 +217,10 @@ def build(logcats: list[Path], hcis: list[Path], window: float) -> dict[str, Fea
             if not (event.time <= t <= end):
                 continue
             report.hci.append(f"{t_to_clock(t)} {direction} {decode_hci_line(rest)}")
+            if direction == "APP->DEV":
+                cmd = re.search(r"cmd=0x([0-9a-f]{2})", rest)
+                if cmd and f"0x{cmd.group(1)}" not in report.writes:
+                    report.hci_only[f"0x{cmd.group(1)}"] += 1
 
     return reports
 
@@ -224,8 +248,9 @@ def main() -> int:
     print("-" * 118)
     for name, report in sorted(reports.items(), key=lambda kv: -kv[1].opens):
         frag = report.fragments.most_common(1)[0][0]
-        writes = ", ".join(f"{cmd}×{n}" if n > 1 else cmd for cmd, n in report.writes.most_common())
-        print(f"{name:10} {report.opens:>5} {frag:26} {writes or '—'}")
+        parts = [f"{c}×{n}" if n > 1 else c for c, n in report.writes.most_common()]
+        parts += [f"{c}×{n}(HCI)" if n > 1 else f"{c}(HCI)" for c, n in report.hci_only.most_common()]
+        print(f"{name:10} {report.opens:>5} {frag:26} {', '.join(parts) or '—'}")
 
     if args.json:
         payload = {
@@ -233,6 +258,7 @@ def main() -> int:
                 "opens": r.opens,
                 "fragments": dict(r.fragments),
                 "writes": dict(r.writes),
+                "hci_only": dict(r.hci_only),
                 "hci": r.hci,
             }
             for name, r in reports.items()
