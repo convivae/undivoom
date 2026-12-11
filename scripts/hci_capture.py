@@ -111,36 +111,41 @@ def decode(path: Path, start_record: int) -> list[dict]:
     return out
 
 
-ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-ap.add_argument("action", choices=["mark", "dump", "all"])
-ap.add_argument("--json", type=Path, default=None, help="write decoded frames as JSON")
-ap.add_argument("--quiet", action="store_true", help="only print the frame count")
-args = ap.parse_args()
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("action", choices=["mark", "dump", "all"])
+    ap.add_argument("--json", type=Path, default=None, help="write decoded frames as JSON")
+    ap.add_argument("--quiet", action="store_true", help="only print the frame count")
+    args = ap.parse_args()
 
-path = pull()
-records = count_records(path)
+    path = pull()
+    records = count_records(path)
 
-if args.action == "mark":
-    MARK.write_text(json.dumps({"records": records, "size": path.stat().st_size}))
-    print(f"marked at record {records} ({path.stat().st_size} bytes)")
-    raise SystemExit(0)
+    if args.action == "mark":
+        MARK.write_text(json.dumps({"records": records, "size": path.stat().st_size}))
+        print(f"marked at record {records} ({path.stat().st_size} bytes)")
+        raise SystemExit(0)
 
-start = 0
-rotated = False
-if MARK.exists():
-    mark = json.loads(MARK.read_text())
-    start = mark["records"]
-    if path.stat().st_size < mark["size"]:
-        rotated = True
-        start = 0
+    start = 0
+    rotated = False
+    if MARK.exists():
+        mark = json.loads(MARK.read_text())
+        start = mark["records"]
+        if path.stat().st_size < mark["size"]:
+            rotated = True
+            start = 0
 
-frames = decode(path, start)
-if rotated:
-    print("note: log rotated since the mark - decoding the whole file")
-print(f"records={records} from={start} frames={len(frames)}")
-if not args.quiet:
-    for frame in frames:
-        print(f"[{frame['record']:>5}] {frame['dir']} {frame['text']}")
-if args.json:
-    args.json.write_text(json.dumps(frames, ensure_ascii=False, indent=1))
-    print(f"wrote {args.json}")
+    frames = decode(path, start)
+    if rotated:
+        print("note: log rotated since the mark - decoding the whole file")
+    print(f"records={records} from={start} frames={len(frames)}")
+    if not args.quiet:
+        for frame in frames:
+            print(f"[{frame['record']:>5}] {frame['dir']} {frame['text']}")
+    if args.json:
+        args.json.write_text(json.dumps(frames, ensure_ascii=False, indent=1))
+        print(f"wrote {args.json}")
+
+
+if __name__ == "__main__":
+    main()

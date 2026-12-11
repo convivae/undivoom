@@ -694,6 +694,8 @@ def main() -> None:
     s_vol.add_argument("value", nargs="?", type=int, default=None)
     s_vol.add_argument("--ext", action="store_true", help="Use 0xBD 0x34/0x35 instead of 0x08/0x09")
 
+    sub.add_parser("mute", help="Hard-mute the device speaker and verify via 0x09 readback")
+
     sub.add_parser("playstatus", help="Query play status (0x0B)")
     s_play = sub.add_parser("play", help="Set play status (0x0A) or toggle (0xBD 0x36)")
     s_play.add_argument("state", choices=["0", "1", "toggle"])
@@ -862,6 +864,22 @@ def main() -> None:
                 )
             print(f"-> {wire.hex()}")
             print_frames(client.drain_frames(0.8))
+        elif args.cmd == "mute":
+            # The device has its own speaker, so phone-side muting does nothing.
+            # `0x08` sets the level (the firmware quantises it to 0..15) and `0x09`
+            # reads it back; only 0 is guaranteed silent.
+            wire = client.send_frame(CMD_SET_VOL, bytes([0]))
+            print(f"-> mute {wire.hex()}")
+            print_frames(client.drain_frames(0.8))
+            wire = client.send_frame(CMD_GET_VOL)
+            print(f"-> readback {wire.hex()}")
+            frames = client.drain_frames(1.2)
+            print_frames(frames)
+            silent = any(
+                frame.get("acked_cmd") == CMD_GET_VOL and frame.get("data") == b"\x00"
+                for frame in frames
+            )
+            print("MUTED (0x09 -> 0x00)" if silent else "WARNING: readback is not 0, device may still make sound")
         elif args.cmd == "playstatus":
             wire = client.send_frame(CMD_GET_PLAY_STATUS)
             print(f"-> {wire.hex()}")
