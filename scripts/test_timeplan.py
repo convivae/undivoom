@@ -48,7 +48,11 @@ CLOCK_LIST = ROOT / "scripts" / "clock_list.json"
 PLAN_ID = 1
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-ap.add_argument("--delay", type=float, default=120.0, help="seconds until the plan triggers")
+ap.add_argument("--delay", type=float, default=3.0, help="seconds until the plan triggers")
+ap.add_argument("--window", type=float, default=180.0,
+                help="how long the plan stays active (long window survives minute-boundary polling)")
+ap.add_argument("--watch", type=float, default=60.0,
+                help="seconds to listen for device pushes after writing the plan")
 ap.add_argument("--plan-clock-id", type=int, default=1084, help="clock the plan switches to")
 ap.add_argument("--plan-type", type=int, default=0, help="PlanItemType (App default is 0)")
 ap.add_argument("--restore-clock-id", type=int, default=996)
@@ -77,7 +81,7 @@ def describe(frame: dict) -> str:
     return f"frame cmd=0x{frame['cmd']:02X} payload={frame['payload'].hex()}"
 
 
-def drain(client: SPPClient, wait: float, label: str) -> list[dict]:
+def drain(client: SPPClient, wait: float, label: str, quiet: bool = False) -> list[dict]:
     frames = client.drain_frames(wait)
     if frames:
         for frame in frames:
@@ -91,7 +95,7 @@ def drain(client: SPPClient, wait: float, label: str) -> list[dict]:
                                   "ClockList": json.loads(CLOCK_LIST.read_text())})
                 for extra in client.drain_frames(0.8):
                     say("   <- " + describe(extra))
-    else:
+    elif not quiet:
         say(f"   <- ({label}: no response)")
     return frames
 
@@ -139,14 +143,18 @@ try:
     drain(client, 2.0, "ListCount 0")
 
     now = int(time.time())
-    start = now + int(args.delay)
-    end = start + 60
-    trigger_local = datetime.datetime.fromtimestamp(start).strftime("%H:%M:%S")
-    say(f"STEP 4 schedule one plan: clock {args.plan_clock_id} at {trigger_local} "
-        f"(epoch {start}..{end}), type {args.plan_type}")
+    say(f"STEP 4 write one plan: clock {args.plan_clock_id}, type {args.plan_type}, "
+        f"delay {args.delay:.0f}s, window {args.window:.0f}s")
     client.send_json({"Command": "TimePlan/ListCount", "ListCount": 1, "PlanID": PLAN_ID,
                       "TimePlanUpdateTime": now})
-    drain(client, 1.5, "ListCount 1")
+    drain(client, 0.8, "ListCount 1")
+
+    # Compute the trigger time *after* the list write so a short delay is not eaten
+    # by the write itself.
+    start = int(time.time()) + int(args.delay)
+    end = start + int(args.window)
+    trigger_local = datetime.datetime.fromtimestamp(start).strftime("%H:%M:%S")
+    say(f"       trigger at {trigger_local} (epoch {start}..{end})")
     client.send_json({
         "Command": "TimePlan/SendOneByOne",
         "ListId": 0,
@@ -160,13 +168,13 @@ try:
         "PlanItemEnd": end,
         "PlanItemVoiceStatus": 0,
     })
-    drain(client, 2.5, "SendOneByOne")
+    drain(client, 1.0, "SendOneByOne")
 
-    wait = start - time.time() + 20
-    say(f"STEP 5 waiting {wait:.0f}s for the trigger at {trigger_local}  <<< watch the device")
-    time.sleep(max(wait, 5.0))
-    say("STEP 6 trigger window passed - checking for a clock-id push")
-    drain(client, 2.0, "post-trigger")
+    say(f"STEP 5 listening {args.watch:.0f}s for the trigger at {trigger_local}  <<< glance at the device")
+    deadline = time.time() + args.watch
+    while time.time() < deadline:
+        drain(client, 2.0, "watch", quiet=True)
+    say("STEP 6 watch window over")
 
     if not args.no_cleanup:
         say("STEP 7 removing the plan and restoring the 'no plans' state")
