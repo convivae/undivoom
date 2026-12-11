@@ -259,8 +259,16 @@ python3 scripts/minitoo.py restore-clock --clock-id 996     # 指定表盘
 ## 11. 后续路线
 
 1. 补齐剩余功能测绘（声音类按需，先静音）。
-2. 抽 Rust core：帧编解码 / ACK 匹配 / `0x8B` 分片 / JSON 命令层 / 表盘与配置状态机 /
-   歌词播放列表 / 番茄钟与定时计划 / 恢复配方。
+2. **Rust core（进行中）**：`crates/divoom-core`。不碰 IO，只定义 `Transport` trait；
+   平台蓝牙实现属于客户端 crate。改动它之后必须
+   `cargo test && cargo clippy --all-targets && cargo doc --no-deps` 全绿。
+   架构与设计决策见 [docs/rust-core.md](docs/rust-core.md)。
 3. Android 客户端（SPP + 原生 UI）。
 4. macOS 客户端（IOBluetooth RFCOMM + SwiftUI）。
 5. 需要 AVRCP 的歌词功能在 Android 侧做；macOS 侧用画帧回退方案。
+
+### Rust core 的三条铁律
+
+- **黄金测试**：凡有实测帧的，测试直接断言那串 hex；不要只测"能跑通"。
+- **用类型防危险操作**：静音要回读校验、整份配置要输出全字段、破坏性命令不提供封装。
+- **不要在 core 里做 IO**：JPEG 编码、蓝牙连接都留给客户端。

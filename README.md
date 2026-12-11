@@ -69,6 +69,7 @@ python3 scripts/lyric_show.py --lrc song.lrc --speed 500
 | [docs/feature-map.md](docs/feature-map.md) | App UI 功能 → 协议总表 |
 | [docs/json-command-inventory.md](docs/json-command-inventory.md) | 498 条命令清单 + 设备侧白名单 |
 | [docs/command-schemas.md](docs/command-schemas.md) | 各功能载荷字段全集（源码提取） |
+| [docs/rust-core.md](docs/rust-core.md) | Rust core 架构与设计决策 |
 | [docs/device-verification.md](docs/device-verification.md) | 实验日志（按编号，含真实帧样本） |
 | [docs/feature-coverage.md](docs/feature-coverage.md) | 能力盘点与优先级 |
 | [docs/bluetooth-investigation.md](docs/bluetooth-investigation.md) | 第一阶段链路调查 |
@@ -92,4 +93,7 @@ artifacts/   本地私有产物（APK、反编译、抓包），已 gitignore
 
 ## 路线
 
-协议覆盖 → Rust core（帧编解码 / 分片 / 命令层 / 状态机）→ Android 与 macOS 原生客户端。
+协议覆盖 → **Rust core（已起步：`crates/divoom-core`）** → Android 与 macOS 原生客户端。
+
+core 已有 109 个测试、零 clippy 警告，与实机验证过的 Python 管线逐字节兼容。
+架构见 [docs/rust-core.md](docs/rust-core.md)。

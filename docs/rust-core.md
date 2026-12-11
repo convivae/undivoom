@@ -1,0 +1,135 @@
+# Rust core（`crates/divoom-core`）
+
+协议层的唯一实现。Android 和 macOS 客户端都只依赖它，不各自重写协议。
+
+## 设计原则
+
+**1. 不碰 IO。** core 不知道字节怎么到设备。它只定义 `Transport` trait：
+
+```rust
+pub trait Transport {
+    fn send(&mut self, bytes: &[u8]) -> Result<()>;
+    fn recv(&mut self, timeout: Duration) -> Result<Vec<u8>>;
+    fn close(&mut self);
+}
+```
+
+macOS 用 IOBluetooth RFCOMM、Android 用 `BluetoothSocket`、测试用 `MockTransport`。
+分块边界无所谓——`StreamParser` 负责重组；但**顺序和可靠性必须保证**。
+
+**2. 用类型编码已验证的事实。** 不是靠注释提醒，而是让错误用法编译不过或返回 `Err`：
+
+| 危险 | API 层面的防护 |
+| --- | --- |
+| 设备自带喇叭，手机静音无效 | `Session::mute()` 写 0 **并回读校验**，没静音就返回 `false` |
+| 记分板/噪音检测持续鸣叫 | `Tool::is_noisy()` 标记；`Session::stop_all_tools()` 停掉全部 8 个槽 |
+| `Sys/SetConf` 整份覆盖 | `SysConf::to_json()` 永远输出全部 33 个字段，无法构造部分写入 |
+| 破坏性命令 | 列在 `command::forbidden`，**不提供任何封装函数** |
+| `TimePlan` 用当天秒数、`Alarm` 用 epoch 秒 | 两个独立类型，字段名分别是 `start`/`end` 和 `time` |
+
+**3. 黄金测试锁住实测字节。** 凡是抓到过真实帧的地方，测试直接断言那串 hex：
+
+```rust
+// Captured: `python3 scripts/minitoo.py vol`
+assert_eq!(encode(0x09, &[]), hex("010300090c0002"));
+// Captured: power-on + Mon/Fri
+assert_eq!(slot.to_frame().unwrap().payload, hex("01000101000022000000"));
+```
+
+天气最严格——90 字节抓包**解出来再编码回去必须逐字节相同**。
+
+## 模块
+
+| 模块 | 职责 | 关键类型 |
+| --- | --- | --- |
+| `frame` | 帧编解码、流式重同步、ACK | `Frame` `Ack` `StreamParser` |
+| `command` | 命令号、子命令号、禁用清单 | `Command` `Ext` `ScreenState` |
+| `panel` | 面板几何（160×128）与帧尺寸校验 | `Panel` |
+| `display` | 显示文件、照片、分块、重传状态机 | `DisplayFile` `PhotoFile` `ChunkSender` |
+| `tools` | 秒表/记分板/噪音/倒计时 | `Tool` `ToolState` `Countdown` |
+| `schedule` | 定时计划、闹钟、开关机计划 | `TimePlanItem` `Alarm` `PowerSlot` `WeekMask` |
+| `config` | 系统配置（整份覆盖） | `SysConf` |
+| `device` | 音量、屏幕、表盘、恢复、时间、天气 | `WallClock` `Weather` `RecoveryStep` |
+| `transport` | 字节通道抽象 + 内存 mock | `Transport` `MockTransport` |
+| `session` | 一条连接：请求/响应匹配与高层操作 | `Session` `TransferReport` |
+
+依赖只有 `serde` / `serde_json` / `thiserror` / `zstd`（`zstd` 可关）。
+
+## 成功分四层，core 只能观测前三层
+
+```
+发送 → 设备应答 → 协议完成 → 肉眼可见
+```
+
+`Session` 能确认前三层。**屏幕是否真的变了，线上探测不到**，必须由人确认。
+所以 `TransferReport` 只报告分块数、写入次数、重传请求、节奏——不给"显示成功"这种承诺。
+
+## 测试中抓到的一个真实 bug
+
+`wait_for` 原本在找到匹配帧时立即 `return`，把同一次读取里解析出的**其余帧全丢了**：
+
+```rust
+// 错：剩下的帧随 Vec 一起被 drop
+for frame in self.parser.feed(&bytes) {
+    if predicate(&frame) { return Ok(frame); }
+    self.backlog.push(frame);
+}
+```
+
+`stop_all_tools` 连发 8 帧时因此超时。修法是先全部入队再查找：
+
+```rust
+loop {
+    if let Some(i) = self.backlog.iter().position(&predicate) {
+        return Ok(self.backlog.remove(i));
+    }
+    let bytes = self.transport.recv(deadline - now)?;
+    self.backlog.extend(self.parser.feed(&bytes));  // 不丢帧
+}
+```
+
+已加两个回归测试锁住。
+
+## 跨语言互操作验证
+
+Rust 的 Zstandard 压缩器与已实机验证的 Python 管线（`scripts/minitoo.py`）对比：
+
+```
+rust compressed:   774 bytes
+python compressed: 774 bytes
+identical to rust: True
+```
+
+参数必须一致，否则设备端解码器可能失败：
+
+- `Frame_Content_Size` **必须**写入（流式编码器做不到，所以用一次性 `compress2`）
+- 窗口上限 2^17（`--long=17`）
+- 不写 checksum（`--no-check`）
+- 等级 20
+
+## 命令
+
+```bash
+cargo test -p divoom-core          # 105 单元测试 + 4 文档测试
+cargo clippy -p divoom-core --all-targets   # 零警告
+cargo doc -p divoom-core --no-deps          # 零警告
+cargo run -p divoom-core --example interop   # 导出压缩结果供 Python 对比
+```
+
+## 尚未实现
+
+| 项 | 原因 |
+| --- | --- |
+| `Transport` 的蓝牙实现 | 平台相关，属于客户端 crate |
+| JPEG 编码 | core 收已编码的字节，编码留给客户端 |
+| 歌词（AVRCP） | 依赖平台媒体会话，不在 SPP 协议内 |
+| `0x8C`/`0x8D`/`0xB1` 自定义表盘写入 | 共享 PixelBean 编码器未解 |
+| 声音类命令封装 | 按约定暂缓；`Alarm`/`WhiteNoise` 已有类型但不要在实机触发 |
+
+## 加新命令的流程
+
+1. 在 `docs/protocol-spec.md` 找到或补上字节布局，**必须附实测样本或源码位置**
+2. 在对应模块加类型 + 构造函数，范围校验用 `Error::out_of_range`
+3. 写黄金测试：能抓到真实帧就断言那串 hex
+4. `cargo test && cargo clippy && cargo doc` 全绿
+5. 更新本文档的模块表

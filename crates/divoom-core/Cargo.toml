@@ -1,0 +1,19 @@
+[package]
+name = "divoom-core"
+description = "Transport-agnostic protocol core for Divoom MiniToo (RFCOMM/SPP)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = ["zstd"]
+# Zstandard is only needed to build 0x8B display files. Disable it on targets
+# where a C zstd build is undesirable and supply your own `Compressor`.
+zstd = ["dep:zstd"]
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+zstd = { version = "0.13", optional = true }
