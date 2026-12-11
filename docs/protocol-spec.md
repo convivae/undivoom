@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | [1](#1-传输链路与通用帧格式已实机验证) | 传输链路与通用帧格式 | — |
 | [2](#2-0x8b-自定义静态图与动画显示链路) | `0x8B` 自定义静态图与动画显示 | 二进制 |
-| [3](#3-0x8f-本地照片导入链路已观察发送播放选择未闭合) | `0x8F` 本地照片导入 | 二进制 |
+| [3](#3-0x8f-本地照片导入spp_local_picture源码--实测打通) | `0x8F` 本地照片导入 | 二进制 |
 | [4](#4-设备控制命令清单) | 设备控制命令清单 | 混合 |
 | [4.1](#41-0x01-spp_json-通道已实机验证部分指令) | `0x01` JSON 通道 | JSON |
 | [4.2](#42-原生二进制控制命令) | 原生二进制控制命令 | 二进制 |
@@ -105,20 +105,58 @@ MiniToo 像素涂鸦（单帧与多帧）均走此链路，发送后硬件**自�
 
 ---
 
-## 3. `0x8F` 本地照片导入链路（已观察发送，播放选择未闭合）
+## 3. `0x8F` 本地照片导入（`SPP_LOCAL_PICTURE`，源码 + 实测打通）
 
-- **前置/编码**（`CmdManager.a0()` → `T3/c.m(pixelBean, 0)`，`T3/c.java:665-728`）：
+App 的「相簿」用它把一张图片送到设备。**载荷是 WebP，不是 JPEG**，
+而且必须先发一个 12 字节的**前导帧**再分块。
+
+源码：`BluePhotoModel.o()`（前导帧）→ `p027c4/h.f()`（分块）→
+`AbstractC0517e.d()`（编码）。
+
+### 3.1 前导帧
 
 ```text
-1F | frameCount:u8 | frameDelay:u16BE | rowCnt:u8 (8) | colCnt:u8 (8)
-   | jpegLen:u32BE | jpegBytes ...
-   [| textLen:u32BE | textBytes]
+0x8F [00] [len:u32LE] [fileId:u32LE] [subIndex:u8] [groups:u8] [groupIndex:u8]
 ```
 
-- **传输**（`0x8F` `SPP_LOCAL_PICTURE = 143`）：与 `0x8B` 相同，先发 `00 | totalLen:u32LE`，收到 `04 8F 55 00 ...` 后发送 `01 | totalLen:u32LE | chunkIndex:u16LE | chunkBytes(<=256)`。
-- **当前限制**：原 App 导入照片后硬件处于多图轮播状态，未能单独定格显示目标图片；在自研控制端优先使用 **`0x8B` Zstandard 路径**实现“发图即显示”。
+| 字段 | 含义 |
+| --- | --- |
+| `00` | 版本/标志 |
+| `len` | 随后的文件总字节数 |
+| `fileId` | `BluePhotoModel.f18076d`，一次发送内保持不变 |
+| `subIndex` | `0` = WebP 照片；`1` = Zstandard 原始像素（`K0×K0`） |
+| `groups` | 本次发送的文件组数（单张 = 1） |
+| `groupIndex` | 当前组序号 |
 
----
+设备回 ACK `8F 55 00 01`。
+
+### 3.2 数据分块
+
+```text
+0x8F [01] [totalLen:u32LE] [index:u16LE] [最多 256 字节]
+```
+
+每块设备回 ACK `8F 55 01 <index> 00`——**逐块确认，可据此做重传**。
+块大小 256，App 的发送间隔约 5.5 ms。
+
+### 3.3 编码
+
+`AbstractC0517e.d(Bitmap)`：`sdk>=30` 用 `WEBP_LOSSY`，否则 `WEBP`，质量 **80**。
+所以设备端解码的是 WebP——这解释了早期用 JPEG 发送「ACK 正常但画面不变」。
+
+实测：128×128 纯色图 WebP 仅 114 字节 / 1 块；常规图约 4.5 KB / 18 块。
+纯色 128×128 图全流程 ACK 正常。
+
+### 3.4 与 `0x8B` 的区别
+
+| | `0x8F` | `0x8B` |
+| --- | --- | --- |
+| 内容 | WebP 照片 | Zstandard 原始像素 |
+| 用途 | 相簿存储 / 轮播 | 直接投屏 |
+| 前导帧 | 需要（12 字节） | 文件头内含 |
+| 分块 ACK | 逐块 `01 <index> 00` | 逐块 index 连续 |
+
+脚本：`scripts/send_photo.py`（`ffmpeg` 做 letterbox、`cwebp` 编码）。
 
 ## 4. 设备控制命令清单
 
