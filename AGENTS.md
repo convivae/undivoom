@@ -202,6 +202,9 @@ adb shell svc bluetooth enable
 4. App 约每 20–40 秒**重发整套握手**（`Device/SetUTC`、`Tomato/*`、`TimePlan/*`、
    `Channel/DeviceGetMyClock`…），测「某操作发了什么」前必须先采周期基线，否则全是噪声。
 5. App 被 `force-stop` 后重启会**恢复上次页面**，重启后的静置采样会把该页流量算进基线。
+6. **同一台手机可能同时挂 USB 与 WiFi adb**（`ZYPZ...` 和 `10.x.x.x:5555`），
+   这时所有不带 `-s` 的 `adb` 调用都会报 `more than one device/emulator`。
+   先 `adb disconnect <ip>:5555`，或 `export ANDROID_SERIAL=ZYPZ261A01M65K00082`。
 
 ## 8. 协议速查
 
