@@ -191,3 +191,65 @@ MiniToo 像素涂鸦（单帧与多帧）均走此链路，发送后硬件**自�
 - **macOS 不作为 AVRCP Target 应答该设备**（Music.app / Mac 版 QQ 音乐均无文字），原生注入只能在手机侧完成
 - 设备同一时间只接受一路蓝牙连接（Mac 与手机需交接，`scripts/bin/bt_disconnect`）
 - 不依赖手机的回退：`scripts/lyric_show.py`（渲染 128×128 帧 + `0x8B`）
+
+---
+
+## 8. 定时开关 `0x1F`（`SPP_SET_POWER_ON_OFF`，实测）
+
+8 个「开关机计划」槽位。App 路径：设备 → 更多 → 定时开关。
+
+```text
+读：0x1F [00]
+写：0x1F [01, slot, enable, mode, hour, minute, weekMask, 0, 0, 0]
+```
+
+| 字节 | 含义 | 实测依据 |
+| --- | --- | --- |
+| 0 | `01` 写 / `00` 读 | 读写样本 |
+| 1 | 槽位 `0..7` | 槽0/1/2 样本 |
+| 2 | 使能 `1`/`0` | 使能/禁用样本 |
+| 3 | `1` 开机 / `0` 关机 | 「开机」样本 |
+| 4 | 时 | 滚轮改到 02 → `02` |
+| 5 | 分 | — |
+| 6 | 星期掩码（同 `hex2To10`：周日→bit6 … 周六→bit0） | 「周一+周五」→ `0x22` |
+| 7–9 | 保留 `0` | — |
+
+## 9. 工具类 `0x71` / `0x72`（`SPP_GET_TOOL_INFO` / `SPP_SET_TOOL_INFO`，实测+源码）
+
+```text
+0x71 [tool]                                 查询
+0x72 [type, on, arg0:u8, arg1:u8, ...]      设置
+```
+
+| type | 工具 | 载荷 |
+| --- | --- | --- |
+| 0 | 秒表 | `0x72 [0, on]` |
+| 1 | 记分板 | `0x72 [1, on, red:u16LE, blue:u16LE]` |
+| 2 | 噪音检测 | `0x72 [2, on]` |
+| 3 | 倒计时 | `0x72 [3, on, duration:u16LE]` |
+
+设备回 `0x72` ACK，`status=0x55`，`data[0]` = type。
+`0x72 [tool,0]` 对 tool 0..7 全部回 `0x55`（8 个槽位都有效）。
+
+## 10. 闹钟 `Alarm/*`（JSON，实测）
+
+```json
+{"Command":"Alarm/Set","AlarmId":<int>,"AlarmName":"Time","AlarmTime":<epoch秒>,
+ "Color":"/38A","EarlyFlag":1,"EnableFlag":1,"ImageFileId":"group1/...",
+ "LcdImageArray":["","","","",""],"MusicInfo":"","RecordFileId":"",
+ "RepeatArray":[0,0,0,0,0,0,0],"SoundFm":87.5,"SoundSystem":8,"SoundType":0,
+ "UpdateTime":<epoch秒>,"Volume":50}
+```
+
+- `AlarmTime` 是 **epoch 秒**（对比 `TimePlan` 用「当天秒数」）。
+- 开关只改 `EnableFlag`，整条记录全量重发。
+
+## 11. 白噪声 `WhiteNoise/*`（JSON，实测）
+
+```json
+{"Command":"WhiteNoise/Get"}
+{"Command":"WhiteNoise/Set","EndStatus":0,"OnOff":0,"Time":15,
+ "Volume":[0,30,0,0,0,0,0,0]}
+```
+
+`Volume` = 8 个声道音量。App 打开页面即下发 `OnOff:0`（停止）。
