@@ -82,6 +82,15 @@ def drain(client: SPPClient, wait: float, label: str) -> list[dict]:
     if frames:
         for frame in frames:
             say("   <- " + describe(frame))
+            if (frame.get("json") or {}).get("Command") == "Channel/DeviceGetMyClock":
+                # The device needs the clock list before it can resolve a real clock id
+                # (verified in experiment 13). A plan that switches to clock 1084 must be
+                # able to resolve it at trigger time, so answer every request.
+                say("   -> answering Channel/DeviceGetMyClock with the real clock list")
+                client.send_json({"Command": "Channel/DeviceGetMyClock",
+                                  "ClockList": json.loads(CLOCK_LIST.read_text())})
+                for extra in client.drain_frames(0.8):
+                    say("   <- " + describe(extra))
     else:
         say(f"   <- ({label}: no response)")
     return frames
@@ -145,6 +154,8 @@ try:
         "PlanItemCycle": [{"Week": True} for _ in range(7)],
         "PlanItemFileId": "",
         "PlanItemType": args.plan_type,
+        "PlanItemName": "test",
+        "PlanItemPlayMode": 0,
         "PlanItemStart": start,
         "PlanItemEnd": end,
         "PlanItemVoiceStatus": 0,
