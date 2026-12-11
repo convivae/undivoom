@@ -99,6 +99,7 @@ docs/            # 结论性文档，随每个实验更新
   device-verification.md 实验日志（实验 N.M 编号，按时间追加）
   feature-map.md        App UI 功能 → 协议 总表
   json-command-inventory.md 命令清单 + 设备侧白名单（别浪费时间探测服务器命令）
+  command-schemas.md    各功能载荷字段全集（写客户端时先查这里）
   feature-coverage.md   能力盘点与优先级
   bluetooth-investigation.md 第一阶段链路调查
 scripts/         # 研究工具（Python + Swift），不是最终产品

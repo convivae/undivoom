@@ -68,6 +68,7 @@ python3 scripts/lyric_show.py --lrc song.lrc --speed 500
 | [docs/protocol-spec.md](docs/protocol-spec.md) | 协议规范：帧格式与每条命令的字节布局 |
 | [docs/feature-map.md](docs/feature-map.md) | App UI 功能 → 协议总表 |
 | [docs/json-command-inventory.md](docs/json-command-inventory.md) | 498 条命令清单 + 设备侧白名单 |
+| [docs/command-schemas.md](docs/command-schemas.md) | 各功能载荷字段全集（源码提取） |
 | [docs/device-verification.md](docs/device-verification.md) | 实验日志（按编号，含真实帧样本） |
 | [docs/feature-coverage.md](docs/feature-coverage.md) | 能力盘点与优先级 |
 | [docs/bluetooth-investigation.md](docs/bluetooth-investigation.md) | 第一阶段链路调查 |
