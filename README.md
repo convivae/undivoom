@@ -12,3 +12,5 @@
 当前已提取手机上的 `com.divoom.Divoom` 3.8.50，并确认 MiniToo 控制链路使用经典蓝牙 RFCOMM/SPP。尚未实现正式的控制客户端；`scripts/` 下为 macOS 独立协议测试工具（`spp_bridge.swift` + `minitoo.py`），已在实机上跑通亮度、亮息屏、128×128 静态图/动画、时间同步与表盘切换。
 
 `artifacts/` 存放本地 APK、反编译源码和设备取证，已忽略，不应随项目发布。
+
+- [docs/feature-map.md](docs/feature-map.md) — App 功能 → 协议总表（复刻用）
