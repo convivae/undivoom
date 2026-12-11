@@ -234,6 +234,22 @@ fn main() {
         &device::set_volume_frame(0).unwrap().encode(),
     );
     push_hex(&mut lines, "volume/mute", &device::mute_frame().encode());
+    push_hex(&mut lines, "mixer/on", &device::mixer_frame(true).encode());
+    push_hex(
+        &mut lines,
+        "mixer/off",
+        &device::mixer_frame(false).encode(),
+    );
+    push_hex(
+        &mut lines,
+        "games/enter",
+        &device::game_list_frame(true).encode(),
+    );
+    push_hex(
+        &mut lines,
+        "games/leave",
+        &device::game_list_frame(false).encode(),
+    );
 
     // ---- display file (needs zstd) -----------------------------------------
     let panel = Panel::MINITOO;

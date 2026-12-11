@@ -95,6 +95,30 @@ pub fn device_info_frame() -> Frame {
     Frame::command(Command::Ext, vec![Ext::GetDeviceInfo.as_u8(), 0x00])
 }
 
+/// Switch the panel to the sound-reactive "mixer" display (`0x6A`).
+///
+/// Measured on hardware: `on = true` replaced the clock face with the mixer
+/// screen, `on = false` brought the clock back without any other command. The
+/// device does **not** acknowledge this frame, and the App sends nothing else
+/// when the mixer page opens — `Mixer/Start`/`Mixer/Set` appear in the
+/// decompiled sources but are never used by the MiniToo.
+///
+/// Because there is no ack, a caller can only confirm the effect by looking at
+/// the panel. Treat this as "sent", never "visible".
+pub fn mixer_frame(on: bool) -> Frame {
+    Frame::command(Command::Mixer, vec![0x00, 0x00, u8::from(on)])
+}
+
+/// Enter or leave the game list (`0xA0`).
+///
+/// `[01,01]` when the App opens the game list, `[00,00]` when it closes. Unlike
+/// [`mixer_frame`] the device answers with an empty acknowledgement, so "acked"
+/// is verifiable; whether a game list is actually on screen is not.
+pub fn game_list_frame(enter: bool) -> Frame {
+    let flag = u8::from(enter);
+    Frame::command(Command::GameList, vec![flag, flag])
+}
+
 /// Answer the device's `Channel/DeviceGetMyClock` request.
 pub fn register_clock_list_json(clock_ids: &[u32]) -> serde_json::Value {
     serde_json::json!({
@@ -332,6 +356,24 @@ impl Weather {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mixer_frame_matches_capture() {
+        // Captured by HCI when the App opened 炫音工厂 at 18:26:50, and again at
+        // 18:33:50: `6a 00 00 01`. The exit frame `6a 00 00 00` followed 14 s
+        // later. Both were confirmed visually on the panel.
+        assert_eq!(mixer_frame(true).encode(), hex("0106006a000001710002"));
+        assert_eq!(mixer_frame(false).encode(), hex("0106006a000000700002"));
+        assert_eq!(mixer_frame(true).cmd, Command::Mixer.as_u8());
+    }
+
+    #[test]
+    fn game_list_frame_matches_capture() {
+        // Captured by HCI when the App opened 趣味游戏 at 18:06:19 and closed it
+        // 4 s later; reproduced at 18:07, 18:12. Acks carry an empty payload.
+        assert_eq!(game_list_frame(true).encode(), hex("010500a00101a70002"));
+        assert_eq!(game_list_frame(false).encode(), hex("010500a00000a50002"));
+    }
 
     #[test]
     fn volume_frames_match_capture() {

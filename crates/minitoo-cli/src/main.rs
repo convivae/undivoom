@@ -68,6 +68,10 @@ fn main() {
         "volume" => volume(&mut session),
         "lyric-config" => lyric_config(&mut session),
         "restore-clock" => restore_clock(&mut session, device::DEFAULT_CLOCK_ID),
+        "stop-tools" => stop_tools(&mut session),
+        "mixer" => toggle_display(&mut session, "mixer", args.get(1).map(String::as_str)),
+        "games" => toggle_display(&mut session, "game list", args.get(1).map(String::as_str)),
+        "raw" => raw(&mut session, &args[1..]),
         other => {
             eprintln!("unknown command {other:?}\n\n{HELP}");
             session.close();
@@ -91,6 +95,11 @@ commands:
   volume          read the main volume level (0x09)
   lyric-config    read Lyric/GetConfig (the device answers this one)
   restore-clock   leave slideshow/lyric mode and show the flip clock
+  stop-tools      send 0x72 [tool,0] to every slot and report the acks
+  mixer on|off    switch the sound-reactive mixer display (0x6A, not acknowledged)
+  games on|off    enter/leave the game list (0xA0, acknowledged with empty data)
+  raw CMD [PAYLOAD]
+                  send one raw frame, hex without 0x (e.g. `raw 6a 000001`)
 
 environment:
   DIVOOM_ADDRESS  Bluetooth address or name (default: b1-21-81-3e-da-a2)";
@@ -120,6 +129,124 @@ fn project_root() -> Result<PathBuf, String> {
         .and_then(Path::parent)
         .map(Path::to_path_buf)
         .ok_or_else(|| "cannot locate the workspace root".to_string())
+}
+
+/// Stop every tool slot and report what the device said.
+///
+/// Several tools own the display while active, so "stop them all" is the first
+/// thing to try when the panel is stuck on a tool face instead of a clock.
+fn stop_tools(session: &mut Session<BridgeTransport>) -> divoom_core::Result<()> {
+    for tool in Tool::ALL {
+        let ack = session.request(&tool.stop_frame(), REPLY_TIMEOUT)?;
+        println!(
+            "tool {}: stop ack ok={} data={:02x?}",
+            tool.as_u8(),
+            ack.is_ok(),
+            ack.data
+        );
+    }
+    Ok(())
+}
+
+/// Toggle one of the two panel modes that are not tools (`0x6A` / `0xA0`).
+///
+/// Both are display switches with no state read-back, so the only confirmation
+/// is a human looking at the panel. `0x6A` is not even acknowledged.
+fn toggle_display(
+    session: &mut Session<BridgeTransport>,
+    what: &str,
+    state: Option<&str>,
+) -> divoom_core::Result<()> {
+    let on = match state {
+        Some("on") => true,
+        Some("off") => false,
+        Some(other) => {
+            return Err(divoom_core::Error::Transport(format!(
+                "expected `on` or `off`, got {other:?}"
+            )))
+        }
+        None => {
+            return Err(divoom_core::Error::Transport(format!(
+                "usage: {what} on|off  (the device has no read-back, so be explicit)"
+            )))
+        }
+    };
+
+    let frame = if what == "mixer" {
+        device::mixer_frame(on)
+    } else {
+        device::game_list_frame(on)
+    };
+    println!("-> {}", hex(&frame.encode()));
+    session.send(&frame)?;
+
+    // 0x6A is silently ignored; 0xA0 acks with empty data. Do not treat the
+    // missing ack as a failure.
+    match session.wait_for(Duration::from_secs(2), |f| {
+        f.as_ack().is_some_and(|a| a.acked_cmd == frame.cmd)
+    }) {
+        Ok(reply) => println!("<- acknowledged: {reply:?}"),
+        Err(divoom_core::Error::Timeout(_)) => {
+            println!("<- (no acknowledgement, expected for 0x6A)")
+        }
+        Err(e) => return Err(e),
+    }
+    println!("   sent; the visible result needs a human to confirm");
+    Ok(())
+}
+
+/// Send a single frame and print whatever comes back.
+///
+/// This exists to probe commands that are not wrapped by the core yet (the
+/// analysis of new commands starts here, and gets promoted into the core once
+/// the semantics are confirmed).
+fn raw(session: &mut Session<BridgeTransport>, args: &[String]) -> divoom_core::Result<()> {
+    let Some(cmd_text) = args.first() else {
+        return Err(divoom_core::Error::Transport(
+            "usage: raw CMD [PAYLOAD]  (hex, no 0x prefix)".into(),
+        ));
+    };
+    let cmd = u8::from_str_radix(cmd_text.trim_start_matches("0x"), 16)
+        .map_err(|_| divoom_core::Error::Transport(format!("bad command {cmd_text:?}")))?;
+    let payload = match args.get(1) {
+        Some(hex) => decode_hex(hex)
+            .ok_or_else(|| divoom_core::Error::Transport(format!("bad payload {hex:?}")))?,
+        None => Vec::new(),
+    };
+
+    let frame = divoom_core::Frame::new(cmd, payload);
+    println!("-> {}", hex(&frame.encode()));
+    session.send(&frame)?;
+
+    // Give the device a moment; not every command is acknowledged.
+    let reply = session.wait_for(REPLY_TIMEOUT, |f| f.as_ack().is_some());
+    match reply {
+        Ok(frame) => match frame.as_ack() {
+            Some(ack) => println!(
+                "<- ack cmd=0x{:02x} status=0x{:02x} data={:02x?}",
+                ack.acked_cmd, ack.status, ack.data
+            ),
+            None => println!("<- {frame:?}"),
+        },
+        Err(divoom_core::Error::Timeout(_)) => println!("<- (no acknowledgement)"),
+        Err(e) => return Err(e),
+    }
+    Ok(())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn decode_hex(text: &str) -> Option<Vec<u8>> {
+    let text = text.trim();
+    if text.len() % 2 != 0 {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok())
+        .collect()
 }
 
 /// Mute, then prove the device is silent before anything else happens.

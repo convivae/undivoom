@@ -41,6 +41,12 @@ pub enum Command {
     LegacyPlan = 0x56,
     /// `0x5D` — push weather (`SPP_SEND_NET_TEMP_INFO`).
     Weather = 0x5D,
+    /// `0x6A` — sound-reactive "mixer" display (`炫音工厂`).
+    ///
+    /// Verified on hardware: `[00,00,01]` switches the panel to the mixer screen,
+    /// `[00,00,00]` switches it back. The device sends **no acknowledgement**, so
+    /// success is only visible on the panel.
+    Mixer = 0x6A,
     /// `0x71` — read tool state (`SPP_GET_TOOL_INFO`).
     GetTool = 0x71,
     /// `0x72` — write tool state (`SPP_SET_TOOL_INFO`).
@@ -55,6 +61,12 @@ pub enum Command {
     AlbumPhoto = 0x8F,
     /// `0x9F` — hot pause file send (`SPP_HOT_PAUSE_FILE_SEND`).
     HotPause = 0x9F,
+    /// `0xA0` — game list enter/exit.
+    ///
+    /// `[01,01]` when the game list opens, `[00,00]` when it closes. The device
+    /// acknowledges with an empty payload. Starting a specific game is
+    /// [`Command::GameCtrl`] instead.
+    GameList = 0xA0,
     /// `0xBD` — extern command container (`SPP_DIVOOM_EXTERN_CMD`).
     Ext = 0xBD,
 }
