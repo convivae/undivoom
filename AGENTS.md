@@ -103,6 +103,7 @@ scripts/         # 研究工具（Python + Swift），不是最终产品
   lyric_native.py      生成伪造 title 的音频播放列表（AVRCP 原生歌词）
   plan_0x56.py         0x56 定时计划二进制编码器（legacy 路线）
   test_timeplan.py     JSON TimePlan 测试
+  check_doc_anchors.py 校验文档内锚点链接（改标题后跑一下）
 artifacts/       # 本地私有，已 gitignore
 TODO.md          # 逐项待办
 GLOSSARY.md      # 领域术语
@@ -116,6 +117,7 @@ GLOSSARY.md      # 领域术语
 3. 然后**立即 `git commit` + `git push`**。不要攒着。
 4. 测试后**恢复设备**：`python3 scripts/minitoo.py restore-clock`。
 5. 抓包前先 `logcat -c`，抓完立刻 dump。
+6. 改了文档标题就跑 `python3 scripts/check_doc_anchors.py`（锚点按 GitHub 规则生成，含中文与全角标点）。
 
 ### 6.1 成功分级（务必分开记录）
 
