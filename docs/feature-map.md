@@ -58,7 +58,7 @@
 | 秒表 | `0x72 [0, on]` | ✅ 实测 |
 | 记分板 | `0x72 [1, on, red:u16LE, blue:u16LE]` | 源码 + 危险（大声鸣叫） |
 | 噪音检测 | `0x72 [2, on]` | 源码 + 危险（大声鸣叫） |
-| 倒计时 | `0x72 [3, on, duration:u16LE]` | ✅ 实测 |
+| 倒计时 | `0x72 [3, on, minutes, seconds]` | ✅ 实测 |
 | 智能提醒 | `Device/GetStorageStatus` 等 | 入口实测，逻辑未测 |
 | 天气预报 | `0x5D SPP_SEND_NET_TEMP_INFO`（连接时推送，结构已解） | ✅ 实测 |
 | 私密聊聊 | 服务器聊天 | 仅网络 |

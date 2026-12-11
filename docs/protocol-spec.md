@@ -17,7 +17,7 @@
 | [4.3](#43-设备主动推送的-jsonbd-0x2b-同步触发) | 设备主动推送的 JSON | JSON |
 | [4.4](#44-原生歌词文本通道avrcp-元数据实验-18--186) | 原生歌词文本通道（AVRCP） | AVRCP |
 | [5](#5-定时开关-0x1fspp_set_power_on_off实测) | 定时开关 `0x1F` | 二进制 |
-| [6](#6-工具类-0x71--0x72spp_get_tool_info--spp_set_tool_info实测源码) | 工具类 `0x71`/`0x72` | 二进制 |
+| [6](#6-工具类-0x71--0x72spp_get_tool_info--spp_set_tool_info源码实测) | 工具类 `0x71`/`0x72` | 二进制 |
 | [7](#7-闹钟-alarmjson实测) | 闹钟 `Alarm/*` | JSON |
 | [8](#8-白噪声-whitenoisejson实测) | 白噪声 `WhiteNoise/*` | JSON |
 | [9](#9-天气-0x5dspp_send_net_temp_info源码实测) | 天气 `0x5D` | 二进制 |
@@ -236,22 +236,44 @@ MiniToo 像素涂鸦（单帧与多帧）均走此链路，发送后硬件**自�
 | 6 | 星期掩码（同 `hex2To10`：周日→bit6 … 周六→bit0） | 「周一+周五」→ `0x22` |
 | 7–9 | 保留 `0` | — |
 
-## 6. 工具类 `0x71` / `0x72`（`SPP_GET_TOOL_INFO` / `SPP_SET_TOOL_INFO`，实测+源码）
+## 6. 工具类 `0x71` / `0x72`（`SPP_GET_TOOL_INFO` / `SPP_SET_TOOL_INFO`，源码+实测）
 
-```text
-0x71 [tool]                                 查询
-0x72 [type, on, arg0:u8, arg1:u8, ...]      设置
-```
+源码：`ToolModel` → `CmdManager.Z0`(读) / `t3` `u3` `v3` `s3`(写)。
+设备回 `0x71`/`0x72` ACK，`status=0x55`。
 
-| type | 工具 | 载荷 |
+### 6.1 写 `0x72`
+
+| type | 工具 | 载荷 | 源码 |
+| --- | --- | --- | --- |
+| 0 | 秒表 | `0x72 [0, on]` | `t3` |
+| 1 | 记分板 | `0x72 [1, on, red:u16LE, blue:u16LE]` | `u3` |
+| 2 | 噪音检测 | `0x72 [2, on]` | `v3` |
+| 3 | 倒计时 | `0x72 [3, on, minutes, seconds]` | `s3` |
+
+ACK 的 `data[0]` = 被写的 type。
+
+**倒计时不是 u16 时长**——`s3(boolean on, int i9, int i10)` 把 `i9`/`i10`
+分别写进 byte2/byte3，即**分**和**秒**两个独立字段。
+
+### 6.2 读 `0x71 [type]`
+
+应答 `data` 为该工具的当前状态，**首字节回显 type**：
+
+| type | 应答格式 | 实测样本 |
 | --- | --- | --- |
-| 0 | 秒表 | `0x72 [0, on]` |
-| 1 | 记分板 | `0x72 [1, on, red:u16LE, blue:u16LE]` |
-| 2 | 噪音检测 | `0x72 [2, on]` |
-| 3 | 倒计时 | `0x72 [3, on, duration:u16LE]` |
+| 0 秒表 | `[0, running]` | 停止 `00 00`；运行 `00 01` |
+| 1 记分板 | `[1, on, red:u16LE, blue:u16LE]` | `01 00 0700 fa00` = 关，红 7 蓝 250 |
+| 2 噪音检测 | `[2, on]` | `02 00` |
+| 3 倒计时 | `[3, flag, minutes, seconds]` | 运行 `03 00 011b` = 1 分 27 秒 |
+| 4–7 | `[type]`（无状态） | `04`…`07` |
 
-设备回 `0x72` ACK，`status=0x55`，`data[0]` = type。
-`0x72 [tool,0]` 对 tool 0..7 全部回 `0x55`（8 个槽位都有效）。
+**倒计时的 `flag` 与写入的 `on` 相反**：运行中回 `0`，停止/暂停回 `1`。
+停止后 `minutes`/`seconds` 冻结在剩余值。
+
+**秒表不报已用时间**，只有运行/停止标志——客户端要做计时显示只能自己记开始时刻。
+
+⚠️ 记分板（type 1）与噪音检测（type 2）置 `on=1` 会让设备**持续大声鸣叫**，
+必须 `0x72 [type, 0]` 才停。测试前先 `minitoo.py mute`。
 
 ## 7. 闹钟 `Alarm/*`（JSON，实测）
 
