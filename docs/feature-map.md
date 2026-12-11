@@ -35,33 +35,47 @@
 `LcdImageArray`(5)、`LocationCityId`、`LocationMode`、`MirrorFlag`、`ShowGrid1632`、
 `SoundEffectMode`、`TimeZoneMode`/`TimeZoneName`/`TimeZoneValue`、`WhiteBalanceR/G/B`、`Wind`。
 
-## 2. 更多 → 功能入口
+## 2. 更多 / 设备功能 → 全部入口
+
+状态含义：**✅ 实测**（发送 + 应答 + 画面/效果确认）· **📦 结构**（载荷字段已从源码提取，
+未触发）· **🖥 仅服务器**（设备静默）· **❌ 设备不支持**
 
 | 入口 | 协议 | 状态 |
 | --- | --- | --- |
-| 像素涂鸦 | `BD 31` + `0x8B`（Zstandard 显示文件，128×128 RGB888） | ✅ 实测（已复刻） |
-| AI 绘画 | 服务器生成，回传后同 `0x8B` | 仅网络 |
-| 番茄时钟 | `Tomato/ListCount` + `Tomato/SendOneByOne` + `Tomato/Start` + `Tomato/FocusAction`/`FocusDone` | ✅ 实测（不可协议退出） |
-| 相簿 | `Photo/Enter` + 图片上传 + `0x8F`/`0x8B` | 部分实测 |
-| 歌词显示 | `Lyric/Enter`/`GetConfig`/`SetConfig`；文字走 AVRCP Title | ✅ 实测 |
-| 早安唤醒 | `Alarm/Set`（JSON，`AlarmTime` = epoch 秒） | ✅ 实测 |
-| 音乐 | 声音类，`0x08/0x09/0x0A/0x0B` + `BD 32/34/36` | 未测（静音约定） |
-| 炫音工厂 | 服务器合成 + 声音类 | 仅网络 |
-| 温馨留言 | `0x7E SPP_SET_DIVOOM_LEAVE_MSG_GIF`（同一 `p027c4.h` 编码器）+ `Voice/*` JSON | 入口实测，发送未测 |
-| 白噪声 | `WhiteNoise/Get` + `WhiteNoise/Set{EndStatus,OnOff,Time,Volume[8]}` | ✅ 实测 |
-| 定时开关 | `0x1F`（8 槽开关机计划） | ✅ 实测（字段全解） |
-| 时间安排 | `TimePlan/ListCount` + `TimePlan/SendOneByOne`（`PlanItemStart/End` = **当天秒数**） | ✅ 实测触发 |
-| 纪念日 | `Anniversary/*`（服务器）+ 表盘渲染 | 未测 |
-| 趣味游戏 | `0x17 SPP_SEND_GAME_CTRL_INFO`、`0x21`、`0x34`、`BD 21` | 未测 |
-| 像素填色 | `0x8B`（同像素涂鸦，带模板） | 未测 |
-| 编辑 | 仅改「更多」页布局，本地偏好 | 无设备帧 |
-| 秒表 | `0x72 [0, on]` | ✅ 实测 |
-| 记分板 | `0x72 [1, on, red:u16LE, blue:u16LE]` | 源码 + 危险（大声鸣叫） |
-| 噪音检测 | `0x72 [2, on]` | 源码 + 危险（大声鸣叫） |
-| 倒计时 | `0x72 [3, on, minutes, seconds]` | ✅ 实测 |
-| 智能提醒 | `Device/GetStorageStatus` 等 | 入口实测，逻辑未测 |
-| 天气预报 | `0x5D SPP_SEND_NET_TEMP_INFO`（连接时推送，结构已解） | ✅ 实测 |
-| 私密聊聊 | 服务器聊天 | 仅网络 |
+| 像素涂鸦 | `BD 31` + `0x8B` Zstandard 160×128 RGB888 | ✅ |
+| AI 绘画 | 服务器生成 → 同 `0x8B` | 🖥 |
+| 番茄时钟 | `Tomato/Start` + `FocusAction`/`FocusDone` | ✅（协议无法退出） |
+| 相簿 | `0x8F`：前导帧 + JPEG + 10 字节文件头 | ✅（上传即进轮播） |
+| 歌词显示 | `Lyric/Enter`/`GetConfig`/`SetConfig`；文字走 AVRCP Title | ✅ |
+| 早安唤醒 | `Alarm/Set`（`AlarmTime` = epoch 秒） | ✅ |
+| 音乐 | `0x08/09/0A/0B`、`BD 32/34/36` | 📦 |
+| 炫音工厂 | `Mixer/Start`、`Stop`、`Set`、`SetNew` | 📦 |
+| 温馨留言 | `0x7E`（同 `p027c4.h` 编码器）+ `Voice/*` | 📦 |
+| 白噪声 | `WhiteNoise/Get` / `Set{EndStatus,OnOff,Time,Volume[8]}` | ✅ |
+| 定时开关 | `0x1F` 8 槽 | ✅ |
+| 时间安排 | `TimePlan/*`（`PlanItemStart/End` = 当天秒数） | ✅ |
+| 纪念日 | `Memorial/Set` / `Del`（11 字段） | 📦 |
+| 趣味游戏 | `0x17 [gameId]` / `0x21 [gameId]`，ID 1–16，设备端渲染 | 📦 |
+| 像素填色 | `0x8B`（带模板） | ✅（同像素涂鸦链路） |
+| 编辑 | 仅改「更多」页布局，无设备帧 | 🖥 |
+| 秒表 | `0x72 [0, on]`；回读 `0x71 [0]` → `[0, running]` | ✅ |
+| 记分板 | `0x72 [1, on, red:u16LE, blue:u16LE]`；回读 6 字节 | ✅（会持续鸣叫） |
+| 噪音检测 | `0x72 [2, on]`；回读 `[2, on]` | ✅（会持续鸣叫） |
+| 倒计时 | `0x72 [3, on, 分, 秒]`；回读 `[3, flag, 分, 秒]` | ✅ |
+| 智能提醒 | `Vision/*`（设备侧仅 Remove / SetDisplayTime / SetOneDuration） | 📦 |
+| 天气预报 | `0x5D`（连接时推送） | ✅ |
+| 私密聊聊 | 服务器聊天 | 🖥 |
+| 助眠 | `AidSleep/*` + `Sleep/Set` | 📦 |
+| LED 文字 | `Led/*` | ❌ 不渲染 |
+
+### 通用结论
+
+- **MiniToo 固件只应答一条 JSON 查询**：`Device/GetStorageStatus`。
+  其余 `Get*`（含 `Channel/GetOnOffScreen`、`Tools/Get*`、`Photo/GetAlbumList`）全部静默，
+  读回要走二进制（`BD 2F`、`0x71`、`Sys/DevUpdateConf`）。
+- 相册的轮播间隔由 `0x8F` 文件头 `speed:u16BE` 控制；`Photo/SetAlbumConfig` 的
+  `SlideshowSpeed` 设备不理。
+- 面板 **160×128**，`rowCnt/colCnt = 像素/16`（8/10）。黑框是物理边框。
 
 ## 3. 连接时设备主动索要 / App 主动下发
 

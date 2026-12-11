@@ -120,7 +120,7 @@
 ## B. 实用功能
 
 ### B1 闹钟
-- [ ] `Alarm/ListCount`、`Alarm/Get` 回读
+- [ ] `Alarm/ListCount`、`Alarm/Get` 回读（设备静默，疑为服务器侧）
 - [ ] `Alarm/Set` / `Alarm/Change` / `Alarm/Del` 写入 + 回读
 - [ ] 二进制：`0x42 SPP_GET_ALARM_TIME_SCENE`、`0x43 SPP_SET_ALARM_TIME_SCENE`、`0x51 SPP_SET_ALARM_TIME_GIF`
 - 备注：`0x42` 已探测无差异，需重新确认
@@ -131,7 +131,7 @@
 - [x] **`Tomato/Start {TomatoId}` = 进入番茄钟的开关**（设备推 `BD 2A` = 表盘 ID 2）；只写列表屏幕无变化
 - [x] `Tomato/FocusAction` → 开始倒计时（实测按我们写的 `WorkTime` 生效）；`Tomato/FocusDone` → 回番茄钟主页
 - [x] `Tomato/GetFocusList` 回读 → 无应答
-- [ ] `Tomato/Set` / `Tomato/EditFocus` / `Tomato/DeleteFocus` / `Tomato/ListenVolume` 未测
+- [x] `Tomato/Set`（16 字段）/ `EditFocus` / `DeleteFocus` / `ListenVolume` — 结构已提取，见 docs/command-schemas.md
 - ⚠️ **进入番茄钟后 20 种协议退出尝试全部失败**（含已验证的轮播态/`0x8B` 路径）；**实体「返回」键可退出**（用户实测），断电重启为最后手段
 - 脚本：`scripts/test_tomato.py`、`scripts/tomato_exit.py`
 
@@ -169,7 +169,7 @@
 - [ ] `Weather/SendCurrent`、`Weather/Send5Days`、`Weather/SearchCity`
 
 ### B9 留言 / 涂鸦
-- [ ] `0x7E SPP_SET_DIVOOM_LEAVE_MSG_GIF`、`0x7F SPP_DEL_LEAVE_MSG_GIF`
+- [ ] `0x7E`/`0x7F`（与 `0x8F` 同族编码器，未实机触发）
 
 ### B10 场景 / 律动
 - [ ] `0xA2 SPP_GET_SCENE`（已探测无差异，需重新确认）、`0xA3/0xA4`
@@ -182,7 +182,7 @@
 - 备注：`0x5A` 曾测试对回表盘无效
 
 ### B12 游戏 / 互动
-- [ ] `0x17 SPP_SEND_GAME_CTRL_INFO`、`0x21 SPP_SEND_GAME_CTRL_KEY_UP_INFO`
+- [x] `0x17 [gameId]` 进入、`0x21 [gameId]` 按键抬起（ID 1–16，设备端渲染）
 - [ ] `0x34 SPP_SAND_PAINT_CTRL`、`BD 21 SPP_SECOND_TOUCH`
 
 ### B13 字体 / 文件信息
