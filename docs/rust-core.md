@@ -107,6 +107,53 @@ identical to rust: True
 - 不写 checksum（`--no-check`）
 - 等级 20
 
+## macOS 传输实现与实机冒烟（`crates/minitoo-cli`）
+
+core 不含 IO，平台链路在 `crates/minitoo-cli`：
+
+| 文件 | 作用 |
+| --- | --- |
+| `src/bridge.rs` | `BridgeTransport`：把 `scripts/spp_bridge.swift` 的行式 stdio 包成 `Transport` |
+| `src/main.rs` | `minitoo` CLI：`smoke` / `mute` / `volume` / `lyric-config` / `restore-clock` |
+
+桥协议（已存在，不是新写的）：
+
+```text
+stdout: READY mtu=666 channel=1 name=... address=...
+stdout: RX <hex>
+stdout: CLOSED
+stdin:  TX <hex>
+```
+
+`recv(timeout)` 由一条读取线程 + `mpsc::recv_timeout` 实现——`std::process::ChildStdout`
+没有带超时的读，而 core 的会话循环需要「超时返回空」而不是阻塞。
+
+**为什么复用 Swift 桥而不是重写 IOBluetooth**：`scripts/spp_bridge.swift` 是与实机对照过的路径，
+再写一份 Rust 版等于让两套实现互相漂移。core 只负责协议，链路交给已验证的代码。
+
+### 实机冒烟结果
+
+```bash
+cargo run -q -p minitoo-cli -- smoke
+```
+
+实测输出（2026-12-11，MiniToo，`b1-21-81-3e-da-a2`）：
+
+```text
+ready: mtu=666 channel=1 name="Divoom" address=b1-21-81-3e-da-a2
+1. mute and verify            ok: 0x09 -> 00
+2. read volume                ok: volume = 0
+3. query screen state         ok: screen on
+4. read tool state (0x71)     tool 0..7 全部解析（含 4..7 的 Unmapped）
+5. read Lyric/GetConfig       ok: {"Background":20,"Command":"Lyric/GetConfig","TextEffect":0}
+6. restore the clock face     sent: 0x9F + clock list + SetClockSelectId(996)
+```
+
+这一步同时证明了几件事：**帧编解码、ACK 匹配、字节命令、JSON 命令、回读校验、时钟恢复**
+在真实链路上都能跑通，而不只是对着 `MockTransport`。
+
+第 6 步的可见结果仍需人眼确认——core 端拿不到显示状态回读，这一层永远无法自动化。
+
 ## 命令
 
 ```bash

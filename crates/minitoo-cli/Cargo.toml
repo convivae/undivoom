@@ -1,0 +1,15 @@
+[package]
+name = "minitoo-cli"
+description = "macOS command-line client for the Divoom MiniToo, built on divoom-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "minitoo"
+path = "src/main.rs"
+
+[dependencies]
+divoom-core = { path = "../divoom-core", features = ["zstd"] }
+serde_json.workspace = true

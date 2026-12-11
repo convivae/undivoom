@@ -44,6 +44,8 @@
 - [x] 歌词外观 `Lyric/GetConfig` / `SetConfig`（写后可回读）
 - [x] **「更多」页全量摸底**：22 个入口逐个打开，确认无遗漏功能（实验 25）
 - [x] `0x6A` 炫音工厂进出、`0xA0` 趣味游戏列表进出
+- [x] **Rust core 实机冒烟**：`crates/minitoo-cli` 用真实 RFCOMM 驱动 `divoom-core`
+      （静音回读 / 音量 / 屏幕 / 8 个工具槽 / `Lyric/GetConfig` / 恢复表盘，2026-12-11 通过）
 - [x] 频道配置 `Channel/SetConfig`
 - [x] 三种显示态的恢复配方（轮播：`0x9F` + `SetClockSelectId`；无信号：仅 `SetClockSelectId`；兜底：36 帧重放）
 - [x] App 连接序列 36 帧还原与重放（已脱敏）

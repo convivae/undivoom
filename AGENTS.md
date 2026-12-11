@@ -300,3 +300,15 @@ python3 scripts/minitoo.py restore-clock --clock-id 996     # 指定表盘
 
   完整检查：`cargo test && cargo clippy --all-targets && cargo doc --no-deps`
   （前两项零警告是硬要求）+ `python3 scripts/diff_core.py`。
+
+### 平台层
+
+`crates/minitoo-cli` 是 core 的第一个真实消费者：用 `scripts/bin/spp_bridge` 实现 `Transport`，
+提供 `minitoo smoke` 硬件自检（静音回读 / 音量 / 屏幕 / 8 个工具槽 / `Lyric/GetConfig` / 恢复表盘）。
+
+```bash
+cargo run -p minitoo-cli -- smoke      # 需要 Mac 独占设备（blueutil --power 1，手机断开）
+cargo run -p minitoo-cli -- mute
+```
+
+**不要**在 `divoom-core` 里加蓝牙代码——链路属于平台层，core 只认 `Transport`。
