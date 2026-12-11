@@ -23,6 +23,12 @@ ROOT = Path(__file__).resolve().parent.parent
 BRIDGE_SRC = ROOT / "scripts" / "spp_bridge.swift"
 BRIDGE_BIN = ROOT / "scripts" / "bin" / "spp_bridge"
 
+# Native panel geometry. Verified on hardware: 0x8B's rowCnt/colCnt are the panel
+# size divided by 16, and the App's album JPEG is 160x128. The black border around
+# the display is the bezel, not part of the panel.
+PANEL_W = 160
+PANEL_H = 128
+
 CMD_JSON = 0x01
 CMD_CHECK = 0x04
 CMD_CHANGE_MODE = 0x05
@@ -176,13 +182,23 @@ def zstd_compress_17(raw_rgb: bytes) -> bytes:
         os.unlink(tmp_path)
 
 
-def build_0x8b_display_file(frames_rgb: list[bytes], speed_ms: int = 100, text: str = "") -> bytes:
-    """Build T3/c.f() 0x25 Zstandard display file for 128x128 RGB888 frames."""
+def build_0x8b_display_file(
+    frames_rgb: list[bytes],
+    speed_ms: int = 100,
+    text: str = "",
+    width: int = PANEL_W,
+    height: int = PANEL_H,
+) -> bytes:
+    """Build the T3/c.f() 0x25 display file for RGB888 frames at width x height.
+
+    Header: fmt(0x25) | frames | speed:u16BE | rowCnt | colCnt, then u32BE length.
+    rowCnt/colCnt are the panel size divided by 16 (128/16=8, 160/16=10).
+    """
     if not frames_rgb:
         raise ValueError("frames_rgb cannot be empty")
     if len(frames_rgb) > 255:
         raise ValueError(f"frame count {len(frames_rgb)} exceeds the u8 header field (max 255)")
-    expected_frame_len = 128 * 128 * 3
+    expected_frame_len = width * height * 3
     for idx, f in enumerate(frames_rgb):
         if len(f) != expected_frame_len:
             raise ValueError(f"Frame {idx} must be {expected_frame_len} bytes, got {len(f)}")
@@ -191,7 +207,9 @@ def build_0x8b_display_file(frames_rgb: list[bytes], speed_ms: int = 100, text: 
     compressed = zstd_compress_17(raw)
     if len(compressed) > ZSTD_MAX_BYTES:
         raise ValueError(f"Zstd output {len(compressed)} exceeds {ZSTD_MAX_BYTES} byte limit")
-    header = struct.pack(">BBHBB", 0x25, len(frames_rgb), speed_clamped, 8, 8)
+    header = struct.pack(
+        ">BBHBB", 0x25, len(frames_rgb), speed_clamped, height // 16, width // 16
+    )
     out = header + struct.pack(">I", len(compressed)) + compressed
     if text:
         tb = text.encode("utf-8")
@@ -199,13 +217,13 @@ def build_0x8b_display_file(frames_rgb: list[bytes], speed_ms: int = 100, text: 
     return out
 
 
-def make_test_frame(pattern: str, variant: int = 0) -> bytes:
-    """Generate a 128x128 flat row-major RGB888 test frame."""
-    buf = bytearray(128 * 128 * 3)
+def make_test_frame(pattern: str, variant: int = 0, width: int = PANEL_W, height: int = PANEL_H) -> bytes:
+    """Generate a flat row-major RGB888 test frame at the panel size."""
+    buf = bytearray(width * height * 3)
     lcg = (variant * 2654435761 + 12345) & 0x7FFFFFFF
-    for y in range(128):
-        for x in range(128):
-            i = (y * 128 + x) * 3
+    for y in range(height):
+        for x in range(width):
+            i = (y * width + x) * 3
             if pattern == "blank":
                 r, g, b = 0, 0, 0
             elif pattern == "solid":
@@ -215,23 +233,23 @@ def make_test_frame(pattern: str, variant: int = 0) -> bytes:
                 on = ((x // 16) + (y // 16) + variant) % 2 == 0
                 r, g, b = (255, 140, 0) if on else (10, 20, 40)
             elif pattern == "cross":
-                if abs(x - 64) < 3 or abs(y - 64) < 3:
+                if abs(x - width // 2) < 3 or abs(y - height // 2) < 3:
                     r, g, b = (255, 0, 60) if variant % 2 == 0 else (0, 220, 255)
-                elif x < 4 or x >= 124 or y < 4 or y >= 124:
+                elif x < 4 or x >= width - 4 or y < 4 or y >= height - 4:
                     r, g, b = (255, 255, 255)
                 else:
                     r, g, b = (0, 0, 0)
             elif pattern == "orient":
                 # Asymmetric corner markers to verify orientation and RGB channel order.
-                if x < 2 or x >= 126 or y < 2 or y >= 126:
+                if x < 2 or x >= width - 2 or y < 2 or y >= height - 2:
                     r, g, b = (255, 255, 255)
-                elif x < 40 and y < 40:
+                elif x < width // 4 and y < height // 4:
                     r, g, b = (255, 0, 0)  # top-left red
-                elif x >= 88 and y < 40:
+                elif x >= width - width // 4 and y < height // 4:
                     r, g, b = (0, 255, 0)  # top-right green
-                elif x < 40 and y >= 88:
+                elif x < width // 4 and y >= height - height // 4:
                     r, g, b = (0, 0, 255)  # bottom-left blue
-                elif x >= 88 and y >= 88:
+                elif x >= width - width // 4 and y >= height - height // 4:
                     r, g, b = (255, 255, 0)  # bottom-right yellow
                 else:
                     r, g, b = (0, 0, 0)
@@ -249,16 +267,23 @@ def make_test_frame(pattern: str, variant: int = 0) -> bytes:
     return bytes(buf)
 
 
-def load_frames_128_rgb(path: Path, max_frames: int = 1, stretch: bool = False) -> list[bytes]:
-    """Decode an image or animation into 128x128 RGB888 frames (top-down rows) using ffmpeg."""
+def load_frames_rgb(
+    path: Path,
+    max_frames: int = 1,
+    stretch: bool = False,
+    width: int = PANEL_W,
+    height: int = PANEL_H,
+) -> list[bytes]:
+    """Decode an image or animation into width x height RGB888 frames (top-down rows)."""
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         raise RuntimeError("ffmpeg binary not found in PATH")
+    size = f"{width}:{height}"
     scale = (
-        "scale=128:128"
+        f"scale={size}"
         if stretch
-        else "scale=128:128:force_original_aspect_ratio=decrease,"
-        "pad=128:128:(ow-iw)/2:(oh-ih)/2:black"
+        else f"scale={size}:force_original_aspect_ratio=decrease,"
+        f"pad={size}:(ow-iw)/2:(oh-ih)/2:black"
     )
     proc = subprocess.run(
         [
@@ -280,7 +305,7 @@ def load_frames_128_rgb(path: Path, max_frames: int = 1, stretch: bool = False) 
         capture_output=True,
         check=True,
     )
-    frame_len = 128 * 128 * 3
+    frame_len = width * height * 3
     if not proc.stdout or len(proc.stdout) % frame_len:
         raise RuntimeError(f"Unexpected ffmpeg output size {len(proc.stdout)} bytes for {path}")
     return [proc.stdout[i : i + frame_len] for i in range(0, len(proc.stdout), frame_len)]
@@ -640,7 +665,7 @@ def run_selftest() -> None:
     assert len(bd_pre) == 8, len(bd_pre)
 
     blank_df = build_0x8b_display_file([make_test_frame("blank")], speed_ms=100)
-    print(f"Blank 128x128 0x8B display file length: {len(blank_df)} bytes (app log was 29)")
+    print(f"Blank {PANEL_W}x{PANEL_H} 0x8B display file length: {len(blank_df)} bytes (app log was 29)")
     assert len(blank_df) == 29, f"Expected 29 bytes, got {len(blank_df)}"
     assert blank_df[0] == 0x25 and blank_df[1] == 1 and blank_df[4:6] == b"\x08\x08"
 
@@ -653,7 +678,7 @@ def run_selftest() -> None:
     anim_df = build_0x8b_display_file(
         [make_test_frame("cross", 0), make_test_frame("blank")], speed_ms=300
     )
-    print(f"2-frame 128x128 animation 0x8B display file length: {len(anim_df)} bytes")
+    print(f"2-frame {PANEL_W}x{PANEL_H} animation 0x8B display file length: {len(anim_df)} bytes")
 
     # 3. Verify 0x8B acknowledgement classification and multi-chunk planning.
     assert parse_0x8b_ack(bytes.fromhex("0001")) == ("start", None)
@@ -662,7 +687,7 @@ def run_selftest() -> None:
 
     noise_df = build_0x8b_display_file([make_test_frame("noise")], speed_ms=100)
     noise_chunks = math.ceil(len(noise_df) / CHUNK_SIZE)
-    print(f"Noise 128x128 0x8B display file length: {len(noise_df)} bytes ({noise_chunks} chunks)")
+    print(f"Noise {PANEL_W}x{PANEL_H} 0x8B display file length: {len(noise_df)} bytes ({noise_chunks} chunks)")
     assert noise_chunks > 1, "noise pattern must exercise multi-chunk transfer"
 
     # 4. Verify the 0x18 time payload layout against an independent weekday source.
@@ -703,7 +728,7 @@ def main() -> None:
     s_scr = sub.add_parser("screen", help="Screen on/off/query via 0xBD 0x2F")
     s_scr.add_argument("state", choices=["off", "on", "query"])
 
-    s_draw = sub.add_parser("draw-test", help="Send a generated 128x128 test pattern via 0x8B")
+    s_draw = sub.add_parser("draw-test", help=f"Send a generated {PANEL_W}x{PANEL_H} test pattern via 0x8B")
     s_draw.add_argument(
         "--pattern",
         choices=["solid", "checker", "cross", "gradient", "blank", "orient", "noise"],
@@ -711,12 +736,12 @@ def main() -> None:
     )
     s_draw.add_argument("--variant", type=int, default=0)
 
-    s_anim = sub.add_parser("anim-test", help="Send a 2-frame 128x128 blinking animation via 0x8B")
+    s_anim = sub.add_parser("anim-test", help=f"Send a 2-frame {PANEL_W}x{PANEL_H} blinking animation via 0x8B")
     s_anim.add_argument("--speed", type=int, default=300, help="Frame interval in ms")
 
-    s_img = sub.add_parser("send-image", help="Send a local image as one 128x128 frame via 0x8B")
+    s_img = sub.add_parser("send-image", help=f"Send a local image as one {PANEL_W}x{PANEL_H} frame via 0x8B")
     s_img.add_argument("path", type=Path)
-    s_img.add_argument("--stretch", action="store_true", help="Stretch instead of letterboxing to 128x128")
+    s_img.add_argument("--stretch", action="store_true", help=f"Stretch instead of letterboxing to {PANEL_W}x{PANEL_H}")
 
     s_anim = sub.add_parser(
         "send-anim",
@@ -729,7 +754,7 @@ def main() -> None:
         default="auto",
         help="Frame interval in ms, or 'auto' to derive it from the source timing",
     )
-    s_anim.add_argument("--stretch", action="store_true", help="Stretch instead of letterboxing to 128x128")
+    s_anim.add_argument("--stretch", action="store_true", help=f"Stretch instead of letterboxing to {PANEL_W}x{PANEL_H}")
 
     s_sc = sub.add_parser(
         "sys-conf",
@@ -906,11 +931,11 @@ def main() -> None:
             )
             client.send_0x8b_display(df)
         elif args.cmd == "send-image":
-            frames = load_frames_128_rgb(args.path, max_frames=1, stretch=args.stretch)
+            frames = load_frames_rgb(args.path, max_frames=1, stretch=args.stretch)
             df = build_0x8b_display_file(frames, speed_ms=100)
             client.send_0x8b_display(df)
         elif args.cmd == "send-anim":
-            frames = load_frames_128_rgb(
+            frames = load_frames_rgb(
                 args.path,
                 max_frames=min(args.frames, 255),
                 stretch=args.stretch,

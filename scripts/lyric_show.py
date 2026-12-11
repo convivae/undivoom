@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Show text/lyrics on MiniToo by rendering 128x128 frames and playing them via 0x8B.
+"""Show text/lyrics on MiniToo by rendering 160x128 frames and playing them via 0x8B.
 
 MiniToo ignores every text channel we found (Danmaku/*, Voice/SendText, 0x86/0x87
 LED word, Led/SetText), so text has to be drawn into pixels. Frames are rendered
@@ -122,7 +122,7 @@ def render_frames(texts: list[str]) -> list[bytes]:
     data = Path(out_path).read_bytes()
     Path(list_path).unlink(missing_ok=True)
     Path(out_path).unlink(missing_ok=True)
-    frame_len = 128 * 128 * 3
+    frame_len = 160 * 128 * 3
     if len(data) != frame_len * len(texts):
         raise RuntimeError(f"renderer returned {len(data)} bytes for {len(texts)} line(s)")
     return [data[i * frame_len : (i + 1) * frame_len] for i in range(len(texts))]

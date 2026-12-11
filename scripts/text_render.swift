@@ -1,7 +1,8 @@
-// Render text lines into 128x128 RGB888 frames (top-down rows) for the 0x8B path.
+// Render text lines into RGB888 frames (top-down rows) for the 0x8B path.
+// The MiniToo panel is 160x128 (verified on hardware).
 //
 // Build:  swiftc scripts/text_render.swift -o scripts/bin/text_render
-// Usage:  text_render --out frames.raw [--width 128] [--height 128]
+// Usage:  text_render --out frames.raw [--width 160] [--height 128]
 //                     [--size 16] [--color FFFFFF] [--bg 000000] [--font "PingFang SC"]
 //         lines are read from stdin, one frame per line
 //
@@ -41,7 +42,7 @@ func hexRGB(_ hex: String) -> (CGFloat, CGFloat, CGFloat) {
 }
 
 let opts = parseArgs()
-let width = Int(opts["width"] ?? "128") ?? 128
+let width = Int(opts["width"] ?? "160") ?? 160
 let height = Int(opts["height"] ?? "128") ?? 128
 let fontSize = CGFloat(Double(opts["size"] ?? "16") ?? 16)
 let (fr, fg, fb) = hexRGB(opts["color"] ?? "FFFFFF")

@@ -81,6 +81,7 @@ python3 scripts/minitoo.py mute     # 0x08 00 → 0x09 回读必须为 00
 | 项 | 值 |
 | --- | --- |
 | 设备蓝牙名 / 地址 | `Divoom MiniToo-Audio-Conv` / `b1-21-81-3e-da-a2` |
+| **面板分辨率** | **160×128**（`rowCnt=8`/`colCnt=10`；黑框是物理边框，不是屏幕） |
 | RFCOMM | channel 1，MTU 666 |
 | 原始手机（未 root） | OPPO Find X9 `3B15AG00WCY00000` |
 | **可 root 测试机** | `ZYPZ261A01M65K00082`（PZ261A，Android 16 / SDK 36，`adb root` 可用） |
@@ -200,7 +201,7 @@ ACK：`0x04 | <cmd> | 0x55 | data…`。**注意 `TimePlan/*` 系列无 ACK 但�
 | --- | --- | --- |
 | `0x08` / `0x09` | 设/读音量 | 量化到 0..15，`0x08 00` 才是真静音 |
 | `0x18` | 时间同步 | — |
-| `0x8B` | 显示文件（图片/动画） | Zstandard，128×128 RGB888，分片需 index 连续 |
+| `0x8B` | 显示文件（图片/动画） | Zstandard，**160×128** RGB888，`rowCnt=height/16=8`、`colCnt=width/16=10` |
 | `0x8F` | JPEG 单图 | 未确认显示效果 |
 | `0x5D` | 天气 | `[年:u16LE][月][日][时][分][N][N×2 字节][3 字节 0 填充]` |
 | `0x1F` | 开关机计划 | `[01, slot, enable, mode, hour, minute, weekMask, 0,0,0]` |
