@@ -47,8 +47,13 @@ python3 scripts/minitoo.py mute     # 0x08 00 → 0x09 回读必须为 00
 手机 App 和 Mac 不能同时连。切换时：
 
 - 转 Mac 测试：`adb shell svc bluetooth disable`（或强杀 App），再连 SPP。
-- 转手机：先断开 Mac（`scripts/bin/bt_disconnect MiniToo`），再 `svc bluetooth enable`。
-- macOS 会**自动回连**该设备的 A2DP，必要时多调几次 `bt_disconnect`。
+- 转手机：**`blueutil --power 0` 关掉 Mac 蓝牙**，再 `adb shell svc bluetooth enable`，
+  然后在 App 里「添加设备」→ 点设备名。
+
+⚠️ **`scripts/bin/bt_disconnect` 不够用**。macOS 把 MiniToo 当音频设备，断开会**立刻自动回连**，
+表现为 `bt_disconnect` 反复打印 `was_connected=true`，而手机侧一直「连接失败」。
+真正有效的是关掉 Mac 蓝牙：`brew install blueutil && blueutil --power 0`。
+用 Mac 侧脚本时再 `blueutil --power 1`。
 
 ### 3.3 不要做破坏性/未知操作
 
@@ -81,6 +86,7 @@ python3 scripts/minitoo.py mute     # 0x08 00 → 0x09 回读必须为 00
 | **可 root 测试机** | `ZYPZ261A01M65K00082`（PZ261A，Android 16 / SDK 36，`adb root` 可用） |
 | App 包名 / 版本 | `com.divoom.Divoom` / 3.8.50 (650) |
 | 反编译产物 | `artifacts/decompiled/sources/`（JADX 1.5.6 + REA，有 ~70 处错误，控制流可能畸形） |
+| Mac 蓝牙开关 | `blueutil`（`brew install blueutil`），交接设备时必须用 |
 | Maestro | `~/.maestro/bin/maestro`，MCP 已配置，Viewer `http://127.0.0.1:9999/` |
 | Java for Maestro | `/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home` |
 
