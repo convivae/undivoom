@@ -1019,3 +1019,94 @@ python3 scripts/test_timeplan.py --delay 30 --window 600 --plan-clock-id 1084
 - `PlanItemCycle` 是 7 个 `{"Week":bool}`，与二进制 `0x56` 的周期掩码 `hex2To10` 同源。
 - 无 ACK 不代表失败；必须依赖肉眼确认。
 - `0x57 SPP_GET_TIME_MANAGE_CTRL` 全程无应答，不是必需的开启步骤。
+
+## 实验 24：用 Maestro 驱动 App + logcat/HCI 双抓包，批量测绘功能
+
+**状态：工具链建立完成；已测绘 3 个功能族（`0x1F` 定时开关、`Alarm/Set` 闹钟、`WhiteNoise/*` 白噪声）。**
+
+### 新增取证手段
+
+| 手段 | 能拿到什么 | 工具 |
+| --- | --- | --- |
+| Maestro MCP | 无障碍元素树（文字/bounds/可点击）、坐标点击、输入、截图 | `maestro mcp`（pi MCP） |
+| logcat `Blue.SPPService: writeWifiJson` | App 下发的**完整 JSON 载荷** | `scripts/logcat_capture.py` / `scripts/capture.py` |
+| logcat `octopus.SppDecodeHolder` | 设备回帧的**原始字节** + `cmd_type` | 同上 |
+| HCI snoop | 双向精确字节（二进制命令必需） | `scripts/capture.py` |
+
+**权限/环境踩坑（重要，复现用）**
+
+- Maestro 与 `uiautomator dump` 都依赖 UiAutomation，**同一时刻只能有一个持有者**。
+  本轮被 `dev.toplayer.app/.DevInstrumentation` 占用，症状是
+  `UiAutomationService ... already registered!` 和 `uiautomator dump` exit 137。
+  `kill` 掉该进程后一切正常。
+- HCI 日志有**两个**文件名：AOSP 的 `btsnoop_hci.log` 与高通/该 ROM 的 `btsnooz_hci.log`。
+  只认一个会读到旧文件而误判「无流量」（本轮踩过）。
+- `persist.bluetooth.btsnoopdefaultmode` 在 BT 重启后会被重置为 `disabled`，
+  但只要**在 enable 之前**写 `full`，`btsnoop_hci.log` 就会重新出现并持续增长。
+- `Sys/SetConf` 的完整 33 字段（App 实际下发，722 字节）已取得，
+  含此前缓存缺失的 `ColorTemp`、`DeviceAutoUpdate`、`DisableMic`、`GyrateAngle`、`HighLight`、
+  `Latitude`/`Longitude`、`LcdImageArray`(5 元素)、`ShowGrid1632`、`StartupFileId`、
+  `TimeZoneMode`/`TimeZoneName`/`TimeZoneValue`、`MirrorFlag`、`Wind`。
+
+### 24.1 定时开关 = `0x1F`（**开关机计划**，非作息计划）
+
+App 路径：设备 → 更多 → 定时开关（8 个槽位，每槽 时间 + 开机/关机 + 重复星期 + 开关）。
+
+- 读：`0x1F [00]`
+- 写：`0x1F [01, slot, enable, mode, hour, minute, weekMask, 0, 0, 0]`（10 字节）
+
+实测样本（每次只改一个变量，逐步确定字段）：
+
+| 操作 | payload |
+| --- | --- |
+| 槽0 使能（默认 00:00 关机） | `01 00 01 00 00 00 00 00 00 00` |
+| 槽0 禁用 | `01 00 00 00 00 00 00 00 00 00` |
+| 槽1 使能 | `01 01 01 00 00 00 00 00 00 00` |
+| 槽2 使能 | `01 02 01 00 00 00 00 00 00 00` |
+| 槽0 模式改「开机」+ 周一/周五 | `01 00 01 01 00 00 22 00 00 00` |
+| 再把小时滑到 02 | `01 00 01 01 02 00 22 00 00 00` |
+
+字段结论：
+
+| 字节 | 含义 |
+| --- | --- |
+| 0 | `0x01` = 写（`0x00` = 读） |
+| 1 | 槽位索引 `0..7` |
+| 2 | 使能 `1`/`0` |
+| 3 | 模式 `1` = 开机，`0` = 关机 |
+| 4 | 时 |
+| 5 | 分 |
+| 6 | 星期掩码，与 `hex2To10` 同序：周日→bit6、周一→bit5、周二→bit4、周三→bit3、周四→bit2、周五→bit1、周六→bit0（实测「周一+周五」= `0x22`） |
+| 7–9 | 保留 `0` |
+
+### 24.2 闹钟 = `Alarm/Set`（JSON）
+
+App 路径：设备 → 更多 → 早安唤醒（3 个闹钟，默认 08:00）。
+
+开关只改 `EnableFlag`，整条记录全量重发：
+
+```json
+{"Command":"Alarm/Set","AlarmId":4067382,"AlarmName":"Time","AlarmTime":1797033600,
+ "Color":"/38A","EarlyFlag":1,"EnableFlag":1,
+ "ImageFileId":"group1/M00/13/EC/eEwpPWMYQb2EU4MSAAAAAE2J-fk6187259",
+ "LcdImageArray":["","","","",""],"MusicInfo":"","RecordFileId":"",
+ "RepeatArray":[0,0,0,0,0,0,0],"SoundFm":87.5,"SoundSystem":8,"SoundType":0,
+ "UpdateTime":1709714106,"Volume":50}
+```
+
+- `AlarmTime` 是 **epoch 秒**（与 `TimePlan` 的「当天秒数」不同，注意区分）。
+- `RepeatArray` 是 7 个 0/1，顺序与「早安唤醒」页的 周一..周日 一致。
+- 关闭闹钟 = 同一条 `Alarm/Set`，仅 `EnableFlag: 0`。
+- 打开页面时 App **不发任何帧**；读写都靠服务器 + 这条 JSON。
+
+### 24.3 白噪声 = `WhiteNoise/*`（JSON）
+
+App 路径：设备 → 更多 → 白噪声。打开即下发：
+
+```json
+{"Command":"WhiteNoise/Get"}
+{"Command":"WhiteNoise/Set","EndStatus":0,"OnOff":0,"Time":15,"Volume":[0,30,0,0,0,0,0,0]}
+```
+
+- `Volume` 是 8 个声道的音量数组。
+- 打开页面就把 `OnOff` 置 0（停止），属于 App 的安全默认。
