@@ -1,5 +1,6 @@
 # TODO — MiniToo 协议能力待办
 
+> 开工前先读 [AGENTS.md](AGENTS.md)（硬约束、环境、抓包工具链、踩坑）。
 > 盘点来源见 [docs/feature-coverage.md](docs/feature-coverage.md)。
 > 逐项验证记录写入 [docs/device-verification.md](docs/device-verification.md)，协议结论写入 [docs/protocol-spec.md](docs/protocol-spec.md)。
 
@@ -11,6 +12,8 @@
 4. 测试后：设备回到表盘态（`python3 scripts/minitoo.py restore-clock`）。
 5. 成功分级：**App 发送 → 设备应答 → 协议完成 → 肉眼可见**，四层分开记录，不混为一谈。
 6. 硬件可见结果必须由用户肉眼确认；没有可编程的显示模式回读。
+7. 功能→协议对照见 [docs/feature-map.md](docs/feature-map.md)，新结论同步进去。
+8. 不要让人盯设备超过 ~10 秒：短延迟 + 长窗口，脚本自己计时。
 
 ## 禁止 / 暂缓
 
