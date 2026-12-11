@@ -9,13 +9,16 @@ Header (10 bytes), one frame per plan item:
     [item count, item index, start hour, start minute, end hour, end minute,
      0, voice flag, play mode, cycle mask]
 
-There is **no clock id**: a plan item shows an 11x33 pixel image during its time
+There is **no clock id**: a plan item shows an 11x11 pixel image during its time
 window (a "time table" picture), which is why the JSON `TimePlan/*` path with
 `PlanItemClockId` never triggered (experiment 23).
 
-Pixel payload (`p027c4.h.a()`): every frame is 363 bytes (11 wide x 33 tall, one
-byte per pixel, palette index in the **high** nibble) and is packed to 182 bytes
-by combining the high nibbles of neighbouring pixels:
+Pixel payload: `PixelBean.getListDataS()` splits `data` into frames of
+`rowCnt * columnCnt * width * height * 3` bytes, i.e. **RGB888**; for the planner
+images that is 363 bytes = 11 x 11 pixels x 3 channels (`width == 11`, `rowCnt == 11`,
+`columnCnt == 1`, `height == 1`). `p027c4.h.a()` packs such a frame into 182 bytes by
+taking the **high nibble** of every channel byte (so effectively RGB444) and
+combining neighbouring nibbles:
 
     out[j] = (p[i] >> 4) | ((p[i+1] >> 4) << 4)      # i = 2j
     out[181] = p[362] >> 4                            # odd tail
@@ -24,7 +27,11 @@ Framing (`p027c4.h.e()`, used because `rowCnt == 11`): the payload is split into
 182-byte chunks and every frame carries the header **plus all chunks sent so far**
 (cumulative), so a single 363-byte image produces exactly one frame.
 
-    python3 scripts/plan_0x56.py --pattern palette --start-delay 60 --duration 120
+`0x57 SPP_GET_TIME_MANAGE_CTRL` is the planner switch (`CmdManager.W0(byte)`):
+`0` = enable (`BluePlannerModel`), `1` = disable (`PlannerMainFragment` sends it
+when the planner toggle is switched off).
+
+    python3 scripts/plan_0x56.py --pattern cross --color 255,0,0 --start-delay 60 --wait
 """
 from __future__ import annotations
 
@@ -43,54 +50,54 @@ CMD_SET_TIME_MANAGE_INFO = 0x56
 CMD_GET_TIME_MANAGE_CTRL = 0x57
 
 IMG_W = 11
-IMG_H = 33
-IMG_PIXELS = IMG_W * IMG_H  # 363
+IMG_H = 11
+IMG_BYTES = IMG_W * IMG_H * 3  # 363
 PACKED_LEN = 182
 
 ROOT = Path(__file__).resolve().parent.parent
 LOG = ROOT / "artifacts" / "evidence" / "runtime" / "20261210-132940" / "plan-0x56.log"
 
 
-# ---------------------------------------------------------------- pixel image
-def make_image(pattern: str) -> bytes:
-    """Return 363 bytes, one per pixel, palette index in the high nibble."""
-    pixels = [0] * IMG_PIXELS
+def parse_color(text: str) -> tuple[int, int, int]:
+    parts = [int(item) & 0xFF for item in text.split(",")]
+    if len(parts) != 3:
+        raise SystemExit(f"colour must be R,G,B - got {text!r}")
+    return parts[0], parts[1], parts[2]
 
-    if pattern == "palette":
-        # 16 horizontal stripes, one per palette index (learn the palette).
-        for index in range(IMG_PIXELS):
-            row = index // IMG_W
-            pixels[index] = min(15, (row * 16) // IMG_H)
-    elif pattern.startswith("solid:"):
-        value = int(pattern.split(":", 1)[1]) & 0x0F
-        pixels = [value] * IMG_PIXELS
-    elif pattern == "checker":
-        for index in range(IMG_PIXELS):
-            row, col = divmod(index, IMG_W)
-            pixels[index] = (row + col) % 2
-    elif pattern == "border":
-        for index in range(IMG_PIXELS):
-            row, col = divmod(index, IMG_W)
-            edge = row in (0, IMG_H - 1) or col in (0, IMG_W - 1)
-            pixels[index] = 1 if edge else 0
-    elif pattern == "cross":
-        for index in range(IMG_PIXELS):
-            row, col = divmod(index, IMG_W)
-            pixels[index] = 1 if (row == IMG_H // 2 or col == IMG_W // 2) else 0
-    else:
-        raise SystemExit(f"unknown pattern {pattern!r}")
 
-    return bytes((value & 0x0F) << 4 for value in pixels)
+def make_image(pattern: str, color: tuple[int, int, int], color2: tuple[int, int, int]) -> bytes:
+    """Return 363 bytes: 11x11 pixels, RGB888, row-major."""
+    buf = bytearray(IMG_BYTES)
+    for py in range(IMG_H):
+        for px in range(IMG_W):
+            if pattern == "solid":
+                rgb = color
+            elif pattern == "checker":
+                rgb = color if (px + py) % 2 == 0 else color2
+            elif pattern == "border":
+                edge = px in (0, IMG_W - 1) or py in (0, IMG_H - 1)
+                rgb = color if edge else color2
+            elif pattern == "cross":
+                rgb = color if (px == IMG_W // 2 or py == IMG_H // 2) else color2
+            elif pattern == "stripes":
+                rgb = color if py % 2 == 0 else color2
+            elif pattern == "gradient":
+                rgb = (color[0] * px // (IMG_W - 1), color[1] * py // (IMG_H - 1), color[2])
+            else:
+                raise SystemExit(f"unknown pattern {pattern!r}")
+            offset = (py * IMG_W + px) * 3
+            buf[offset:offset + 3] = bytes(rgb)
+    return bytes(buf)
 
 
 def pack_frame(frame: bytes) -> bytes:
-    """`p027c4.h.a()`: 363 pixel bytes -> 182 packed bytes."""
-    if len(frame) < IMG_PIXELS:
-        raise ValueError(f"frame too short: {len(frame)} < {IMG_PIXELS}")
+    """`p027c4.h.a()`: 363 RGB bytes -> 182 packed bytes (high nibbles)."""
+    if len(frame) < IMG_BYTES:
+        raise ValueError(f"frame too short: {len(frame)} < {IMG_BYTES}")
     out = bytearray(PACKED_LEN)
     j = 0
-    for i in range(0, IMG_PIXELS, 2):
-        if i == IMG_PIXELS - 1:
+    for i in range(0, IMG_BYTES, 2):
+        if i == IMG_BYTES - 1:
             out[j] = (frame[i] & 0xFF) >> 4
         else:
             out[j] = (((frame[i] & 0xFF) >> 4) | (((frame[i + 1] & 0xFF) >> 4) << 4)) & 0xFF
@@ -106,7 +113,7 @@ def build_frames(header: bytes, payload: bytes, chunk: int = PACKED_LEN) -> list
     offset = 0
     for index in range(count):
         size = chunk if index != count - 1 else len(payload) - chunk * index
-        with_header = accumulated + header  # I.b(previous, header)
+        with_header = accumulated + header
         accumulated = with_header + payload[offset:offset + size]
         offset += size
         frames.append(accumulated)
@@ -114,7 +121,7 @@ def build_frames(header: bytes, payload: bytes, chunk: int = PACKED_LEN) -> list
 
 
 def build_item(count: int, index: int, start: datetime.datetime, end: datetime.datetime,
-               voice: int, play_mode: int, cycle_mask: int, frames_363: list[bytes]) -> list[bytes]:
+               voice: int, play_mode: int, cycle_mask: int, frames_rgb: list[bytes]) -> list[bytes]:
     header = bytes([
         count & 0xFF, index & 0xFF,
         start.hour & 0xFF, start.minute & 0xFF,
@@ -124,14 +131,15 @@ def build_item(count: int, index: int, start: datetime.datetime, end: datetime.d
         play_mode & 0xFF,
         cycle_mask & 0xFF,
     ])
-    payload = b"".join(pack_frame(frame) for frame in frames_363)
+    payload = b"".join(pack_frame(frame) for frame in frames_rgb)
     return build_frames(header, payload)
 
 
-# ---------------------------------------------------------------- CLI
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-ap.add_argument("--pattern", default="palette",
-                help="palette | solid:N | checker | border | cross")
+ap.add_argument("--pattern", default="cross",
+                help="solid | checker | border | cross | stripes | gradient")
+ap.add_argument("--color", default="255,0,0", help="primary colour R,G,B")
+ap.add_argument("--color2", default="0,0,0", help="secondary colour R,G,B")
 ap.add_argument("--start-delay", type=float, default=60.0, help="seconds until the window opens")
 ap.add_argument("--duration", type=float, default=120.0, help="window length in seconds")
 ap.add_argument("--cycle-mask", type=int, default=127, help="hex2To10 mask (127 = every day)")
@@ -139,8 +147,9 @@ ap.add_argument("--play-mode", type=int, default=0)
 ap.add_argument("--voice", type=int, default=0)
 ap.add_argument("--count", type=int, default=1, help="item count in the header")
 ap.add_argument("--index", type=int, default=0, help="item index in the header")
-ap.add_argument("--enable", type=int, choices=[0, 1], default=1,
-                help="send 0x57 [b] before the item (1 = PlannerMainFragment)")
+ap.add_argument("--enable", type=int, choices=[0, 1], default=0,
+                help="0x57 payload sent before the item (0 = enable, 1 = disable)")
+ap.add_argument("--no-enable", action="store_true", help="do not send 0x57 at all")
 ap.add_argument("--dry-run", action="store_true", help="print the frames, send nothing")
 ap.add_argument("--wait", action="store_true", help="wait for the window to close")
 args = ap.parse_args()
@@ -155,14 +164,20 @@ def say(msg: str) -> None:
     log.flush()
 
 
+def dump(frame: dict) -> str:
+    return json.dumps({k: (v.hex() if isinstance(v, bytes) else v)
+                       for k, v in frame.items() if k != "raw"})[:200]
+
+
 now = datetime.datetime.now()
 start = now + datetime.timedelta(seconds=args.start_delay)
 end = start + datetime.timedelta(seconds=args.duration)
-image = make_image(args.pattern)
+image = make_image(args.pattern, parse_color(args.color), parse_color(args.color2))
 frames = build_item(args.count, args.index, start, end, args.voice, args.play_mode,
                     args.cycle_mask, [image])
 
-say(f"pattern={args.pattern} window={start.strftime('%H:%M:%S')}..{end.strftime('%H:%M:%S')} "
+say(f"pattern={args.pattern} color={args.color} color2={args.color2} "
+    f"window={start.strftime('%H:%M:%S')}..{end.strftime('%H:%M:%S')} "
     f"cycle={args.cycle_mask} play_mode={args.play_mode} voice={args.voice} "
     f"frames={len(frames)} payload={len(frames[0])}B")
 for number, frame in enumerate(frames):
@@ -176,19 +191,17 @@ if args.dry_run:
 
 client = SPPClient("MiniToo")
 try:
-    if args.enable is not None:
-        say(f"sending 0x57 [{args.enable}] (planner enable/ctrl)")
+    if not args.no_enable:
+        say(f"sending 0x57 [{args.enable}] ({'enable' if args.enable == 0 else 'disable'} planner)")
         client.send_frame(CMD_GET_TIME_MANAGE_CTRL, bytes([args.enable]))
-        for frame in client.drain_frames(1.5):
-            say("   <- " + json.dumps({k: (v.hex() if isinstance(v, bytes) else v)
-                                       for k, v in frame.items() if k != "raw"})[:200])
+        for response in client.drain_frames(1.5):
+            say("   <- " + dump(response))
 
     for number, frame in enumerate(frames):
         wire = client.send_frame(CMD_SET_TIME_MANAGE_INFO, frame)
         say(f"sent 0x56 frame {number} ({len(wire)} bytes on the wire)")
         for response in client.drain_frames(1.5):
-            say("   <- " + json.dumps({k: (v.hex() if isinstance(v, bytes) else v)
-                                       for k, v in response.items() if k != "raw"})[:200])
+            say("   <- " + dump(response))
 
     say(f"window opens at {start.strftime('%H:%M:%S')} - watch the device")
     if args.wait:
@@ -196,8 +209,7 @@ try:
         say(f"waiting {remaining:.0f}s for the window to close")
         time.sleep(max(remaining, 5.0))
         for response in client.drain_frames(2.0):
-            say("   <- " + json.dumps({k: (v.hex() if isinstance(v, bytes) else v)
-                                       for k, v in response.items() if k != "raw"})[:200])
+            say("   <- " + dump(response))
 finally:
     client.close()
     log.close()
