@@ -20,6 +20,27 @@ use crate::sampler::{Metrics, Sampler};
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
+/// A monitor page. Only pages whose data source is reachable are rotated in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Page {
+    /// This Mac (always present).
+    Mac,
+    /// Wuying cloud PC (SSH).
+    Wuying,
+    /// Android phone (ADB).
+    Phone,
+}
+
+impl Page {
+    fn name(self) -> &'static str {
+        match self {
+            Page::Mac => "MAC",
+            Page::Wuying => "WY",
+            Page::Phone => "PH",
+        }
+    }
+}
+
 extern "C" fn on_signal(_: i32) {
     STOP.store(true, Ordering::SeqCst);
 }
@@ -56,8 +77,8 @@ fn gib(bytes: u64) -> f64 {
     bytes as f64 / 1_073_741_824.0
 }
 
-fn render_mac(fb: &mut Framebuffer, m: &Metrics) {
-    header(fb, "MAC 1/3");
+fn render_mac(fb: &mut Framebuffer, m: &Metrics, tag: &str) {
+    header(fb, tag);
     bar_row(
         fb,
         18,
@@ -105,8 +126,8 @@ fn render_mac(fb: &mut Framebuffer, m: &Metrics) {
     );
 }
 
-fn render_wuying(fb: &mut Framebuffer, w: &WuyingMetrics) {
-    header(fb, "WY 2/3");
+fn render_wuying(fb: &mut Framebuffer, w: &WuyingMetrics, tag: &str) {
+    header(fb, tag);
     if !w.online {
         fb.draw_text(4, 40, "OFFLINE", Color::RED);
         return;
@@ -147,8 +168,8 @@ fn ascii_or_empty(text: &str) -> String {
     }
 }
 
-fn render_phone(fb: &mut Framebuffer, p: &PhoneMetrics) {
-    header(fb, "PH 3/3");
+fn render_phone(fb: &mut Framebuffer, p: &PhoneMetrics, tag: &str) {
+    header(fb, tag);
     if !p.online {
         fb.draw_text(4, 40, "OFFLINE", Color::RED);
         return;
@@ -207,9 +228,9 @@ pub fn render_test_pages(out_dir: &str) {
         let mut fb = Framebuffer::new(panel);
         fb.fill(Color::BLACK);
         match page {
-            0 => render_mac(&mut fb, &m),
-            1 => render_wuying(&mut fb, &r.wuying),
-            _ => render_phone(&mut fb, &r.phone),
+            0 => render_mac(&mut fb, &m, "MAC 1/3"),
+            1 => render_wuying(&mut fb, &r.wuying, "WY 2/3"),
+            _ => render_phone(&mut fb, &r.phone, "PH 3/3"),
         }
         std::fs::write(format!("{out_dir}/page{page}.rgb"), fb.as_bytes()).expect("write");
     }
@@ -237,7 +258,7 @@ pub fn run(
     let _ = sampler.sample(); // prime CPU/network deltas
     let remote = RemoteSampler::start(Duration::from_secs(5));
 
-    println!("monitor: 3 pages x 8s, ~0.5 Hz refresh. Ctrl-C to stop.\n");
+    println!("monitor: pages rotate every 8s, offline sources are dropped. Ctrl-C to stop.\n");
     let start = Instant::now();
     let mut frames: u64 = 0;
     let mut skipped: u64 = 0;
@@ -248,13 +269,26 @@ pub fn run(
         let m = sampler.sample();
         let r: RemoteMetrics = remote.snapshot();
 
-        let page = (start.elapsed().as_secs() / 8) % 3;
+        // Only rotate through pages whose source is reachable. A source that
+        // drops out mid-run is removed on the next frame; one that comes back
+        // is added again. The Mac page is always present.
+        let mut pages = vec![Page::Mac];
+        if r.wuying.online {
+            pages.push(Page::Wuying);
+        }
+        if r.phone.online {
+            pages.push(Page::Phone);
+        }
+        let idx = (start.elapsed().as_secs() / 8) as usize % pages.len();
+        let page = pages[idx];
+        let tag = format!("{} {}/{}", page.name(), idx + 1, pages.len());
+
         let mut fb = Framebuffer::new(panel);
         fb.fill(Color::BLACK);
         match page {
-            0 => render_mac(&mut fb, &m),
-            1 => render_wuying(&mut fb, &r.wuying),
-            _ => render_phone(&mut fb, &r.phone),
+            Page::Mac => render_mac(&mut fb, &m, &tag),
+            Page::Wuying => render_wuying(&mut fb, &r.wuying, &tag),
+            Page::Phone => render_phone(&mut fb, &r.phone, &tag),
         }
 
         let raw = fb.into_bytes();
@@ -265,10 +299,9 @@ pub fn run(
         if last_sent.as_deref() == Some(raw.as_slice()) {
             skipped += 1;
             eprintln!(
-                "
-[{:4}s] page {} unchanged, skipped {}   ",
+                "\r[{:4}s] {} unchanged, skipped {}   ",
                 start.elapsed().as_secs(),
-                page + 1,
+                page.name(),
                 skipped
             );
             let dt = loop_start.elapsed();
@@ -283,9 +316,11 @@ pub fn run(
                 last_sent = Some(raw);
                 frames += 1;
                 eprintln!(
-                    "\r[{:4}s] page {} frame {} ({}ms)   ",
+                    "\r[{:4}s] {} {}/{} frame {} ({}ms)   ",
                     start.elapsed().as_secs(),
-                    page + 1,
+                    page.name(),
+                    idx + 1,
+                    pages.len(),
                     frames,
                     loop_start.elapsed().as_millis()
                 );
