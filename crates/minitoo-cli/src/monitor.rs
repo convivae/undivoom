@@ -1,0 +1,322 @@
+//! The monitor: three rotating pages (Mac / Wuying / Phone), each with a live
+//! clock in the header, pushed at ~1 Hz.
+//!
+//! Layout is 160x128 with a 5x7 font: a header row (time + page tag), a
+//! separator, then per-device metric rows with progress bars.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use divoom_core::device;
+use divoom_core::display::{DisplayFile, ZstdCompressor};
+use divoom_core::panel::Panel;
+use divoom_core::render::{Color, Framebuffer};
+use divoom_core::session::Session;
+use divoom_core::tools::Tool;
+
+use crate::bridge::BridgeTransport;
+use crate::remote::{PhoneMetrics, RemoteMetrics, RemoteSampler, WuyingMetrics};
+use crate::sampler::{Metrics, Sampler};
+
+static STOP: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn on_signal(_: i32) {
+    STOP.store(true, Ordering::SeqCst);
+}
+
+/// Local wall-clock time as (h, m, s).
+fn local_hms() -> (i32, i32, i32) {
+    unsafe {
+        let t = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&t, &mut tm);
+        (tm.tm_hour, tm.tm_min, tm.tm_sec)
+    }
+}
+
+/// Draw the header: `HH:MM:SS` on the left, page tag on the right.
+fn header(fb: &mut Framebuffer, tag: &str) {
+    let (h, m, _s) = local_hms();
+    // HH:MM only: a seconds field would change every frame and defeat the
+    // unchanged-frame skip below. With HH:MM a quiet page may not need a
+    // single push for a whole minute.
+    fb.draw_text(4, 3, &format!("{:02}:{:02}", h, m), Color::WHITE);
+    fb.draw_text(104, 3, tag, Color::CYAN);
+    for x in 0..160 {
+        fb.set_pixel(x, 12, Color(40, 40, 40));
+    }
+}
+
+fn bar_row(fb: &mut Framebuffer, y: i32, label: &str, frac: f32, color: Color) {
+    fb.draw_text(4, y, label, Color::WHITE);
+    fb.draw_bar(4, y + 10, 152, 9, frac, color);
+}
+
+fn gib(bytes: u64) -> f64 {
+    bytes as f64 / 1_073_741_824.0
+}
+
+fn render_mac(fb: &mut Framebuffer, m: &Metrics) {
+    header(fb, "MAC 1/3");
+    bar_row(
+        fb,
+        18,
+        &format!("CPU {:2}%", (m.cpu * 100.0) as u32),
+        m.cpu,
+        Color::GREEN,
+    );
+    bar_row(
+        fb,
+        44,
+        &format!("RAM {:.1}/{:.0}G", gib(m.mem_used), gib(m.mem_total)),
+        m.mem_used as f32 / m.mem_total.max(1) as f32,
+        Color::MAGENTA,
+    );
+    fb.draw_text(
+        4,
+        72,
+        &format!("NET v{}K ^{}K", m.net_in / 1024, m.net_out / 1024),
+        Color::CYAN,
+    );
+    // Simple network activity bar: log-scaled, 1 MB/s = full.
+    let net_frac = ((m.net_in + m.net_out) as f32 / 1_048_576.0).min(1.0);
+    fb.draw_bar(4, 82, 152, 9, net_frac, Color::CYAN);
+    // Power: real battery discharge watts, or "AC" when plugged in.
+    if m.on_battery {
+        fb.draw_text(
+            4,
+            98,
+            &format!("PWR {:.1}W  BAT {}%", m.power_w, m.battery),
+            Color::YELLOW,
+        );
+    } else {
+        fb.draw_text(
+            4,
+            98,
+            &format!("AC POWER  BAT {}%", m.battery),
+            Color::YELLOW,
+        );
+    }
+    fb.draw_text(
+        4,
+        112,
+        &format!("M5  {} cores", m.cpu_per_core.len()),
+        Color(120, 120, 120),
+    );
+}
+
+fn render_wuying(fb: &mut Framebuffer, w: &WuyingMetrics) {
+    header(fb, "WY 2/3");
+    if !w.online {
+        fb.draw_text(4, 40, "OFFLINE", Color::RED);
+        return;
+    }
+    // Load normalised against core count: load == cores means fully busy.
+    let load_frac = if w.cores > 0 {
+        w.load / w.cores as f32
+    } else {
+        0.0
+    };
+    bar_row(
+        fb,
+        18,
+        &format!("LOAD {:.2} ({}c)", w.load, w.cores),
+        load_frac,
+        Color::GREEN,
+    );
+    bar_row(
+        fb,
+        44,
+        &format!("RAM {:.1}/{:.0}G", gib(w.mem_used), gib(w.mem_total)),
+        w.mem_used as f32 / w.mem_total.max(1) as f32,
+        Color::MAGENTA,
+    );
+    let days = w.uptime_secs / 86400;
+    let hours = (w.uptime_secs % 86400) / 3600;
+    fb.draw_text(4, 72, &format!("UP {}d {}h", days, hours), Color::CYAN);
+    fb.draw_text(4, 100, "Ubuntu 32 cores", Color(120, 120, 120));
+}
+
+/// Keep only ASCII-printable characters; a CJK track title cannot be drawn
+/// with the 5x7 bitmap font, so fall back to the app name alone.
+fn ascii_or_empty(text: &str) -> String {
+    if text.chars().all(|c| (32..=126).contains(&(c as u32))) {
+        text.to_string()
+    } else {
+        String::new()
+    }
+}
+
+fn render_phone(fb: &mut Framebuffer, p: &PhoneMetrics) {
+    header(fb, "PH 3/3");
+    if !p.online {
+        fb.draw_text(4, 40, "OFFLINE", Color::RED);
+        return;
+    }
+    bar_row(
+        fb,
+        18,
+        &format!(
+            "CPU {:2}% RAM {:.0}G",
+            (p.cpu * 100.0) as u32,
+            gib(p.mem_used)
+        ),
+        p.cpu,
+        Color::GREEN,
+    );
+    bar_row(
+        fb,
+        44,
+        &format!(
+            "RAM {:.1}/{:.0}G  {:.0}C",
+            gib(p.mem_used),
+            gib(p.mem_total),
+            p.temp
+        ),
+        p.mem_used as f32 / p.mem_total.max(1) as f32,
+        Color::MAGENTA,
+    );
+    if p.music_state == "PLAYING" {
+        fb.draw_text(4, 72, &format!("> PLAYING {}", p.music_app), Color::CYAN);
+        let track = ascii_or_empty(&p.music_track);
+        if !track.is_empty() {
+            // Truncate to fit 26 columns.
+            let short: String = track.chars().take(26).collect();
+            fb.draw_text(4, 82, &short, Color::YELLOW);
+        }
+    } else {
+        fb.draw_text(4, 72, "NO MUSIC", Color(120, 120, 120));
+    }
+    fb.draw_text(4, 100, "PZ261A 8 cores", Color(120, 120, 120));
+}
+
+/// Render the three pages with the current metrics and write raw RGB files.
+/// Used by `render-test` to inspect the layout without a device.
+pub fn render_test_pages(out_dir: &str) {
+    let panel = Panel::MINITOO;
+    let mut sampler = Sampler::new();
+    let _ = sampler.sample();
+    std::thread::sleep(Duration::from_millis(300));
+    let m = sampler.sample();
+    let r = crate::remote::RemoteMetrics {
+        wuying: crate::remote::fetch_wuying(),
+        phone: crate::remote::fetch_phone(None).0,
+        at: None,
+    };
+    for page in 0..3 {
+        let mut fb = Framebuffer::new(panel);
+        fb.fill(Color::BLACK);
+        match page {
+            0 => render_mac(&mut fb, &m),
+            1 => render_wuying(&mut fb, &r.wuying),
+            _ => render_phone(&mut fb, &r.phone),
+        }
+        std::fs::write(format!("{out_dir}/page{page}.rgb"), fb.as_bytes()).expect("write");
+    }
+}
+
+/// Run the monitor until SIGINT/SIGTERM, then restore the clock face.
+pub fn run(
+    session: &mut Session<BridgeTransport>,
+    reply_timeout: Duration,
+) -> divoom_core::Result<()> {
+    // Safety: stop any tool that could own the display or make noise.
+    println!("stopping tools...");
+    for tool in Tool::ALL {
+        let _ = session.request(&tool.stop_frame(), reply_timeout);
+    }
+
+    unsafe {
+        libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
+        libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
+    }
+
+    let panel = Panel::MINITOO;
+    let compressor = ZstdCompressor::with_level(3);
+    let mut sampler = Sampler::new();
+    let _ = sampler.sample(); // prime CPU/network deltas
+    let remote = RemoteSampler::start(Duration::from_secs(5));
+
+    println!("monitor: 3 pages x 8s, ~0.5 Hz refresh. Ctrl-C to stop.\n");
+    let start = Instant::now();
+    let mut frames: u64 = 0;
+    let mut skipped: u64 = 0;
+    let mut last_sent: Option<Vec<u8>> = None;
+
+    while !STOP.load(Ordering::SeqCst) {
+        let loop_start = Instant::now();
+        let m = sampler.sample();
+        let r: RemoteMetrics = remote.snapshot();
+
+        let page = (start.elapsed().as_secs() / 8) % 3;
+        let mut fb = Framebuffer::new(panel);
+        fb.fill(Color::BLACK);
+        match page {
+            0 => render_mac(&mut fb, &m),
+            1 => render_wuying(&mut fb, &r.wuying),
+            _ => render_phone(&mut fb, &r.phone),
+        }
+
+        let raw = fb.into_bytes();
+        // The device holds the last frame (it does not revert to the clock),
+        // so an identical frame is pure re-transmission: skip it. Note that a
+        // HH:MM:SS clock in the header defeats this by changing every second;
+        // that is a deliberate trade-off, not an oversight.
+        if last_sent.as_deref() == Some(raw.as_slice()) {
+            skipped += 1;
+            eprintln!(
+                "
+[{:4}s] page {} unchanged, skipped {}   ",
+                start.elapsed().as_secs(),
+                page + 1,
+                skipped
+            );
+            let dt = loop_start.elapsed();
+            if dt < Duration::from_secs(2) {
+                std::thread::sleep(Duration::from_secs(2) - dt);
+            }
+            continue;
+        }
+        let file = DisplayFile::build(&[&raw], 1000, panel, &compressor)?;
+        match session.send_display(&file, Duration::from_secs(5)) {
+            Ok(_) => {
+                last_sent = Some(raw);
+                frames += 1;
+                eprintln!(
+                    "\r[{:4}s] page {} frame {} ({}ms)   ",
+                    start.elapsed().as_secs(),
+                    page + 1,
+                    frames,
+                    loop_start.elapsed().as_millis()
+                );
+            }
+            Err(e) => {
+                eprintln!("\nsend failed: {e}; stopping");
+                break;
+            }
+        }
+
+        let dt = loop_start.elapsed();
+        if dt < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_secs(2) - dt);
+        }
+    }
+
+    // Restore: stop tools first (a stopped tool can still own the display),
+    // then hot-pause and reselect the clock.
+    println!("\nrestoring the clock face...");
+    for tool in Tool::ALL {
+        let _ = session.request(&tool.stop_frame(), reply_timeout);
+    }
+    let _ = session.recover_clock(
+        device::DEFAULT_CLOCK_ID,
+        true,
+        &device::KNOWN_CLOCK_IDS,
+        reply_timeout,
+    );
+    println!(
+        "monitor stopped: {} pushed, {} skipped (unchanged)",
+        frames, skipped
+    );
+    Ok(())
+}

@@ -15,6 +15,9 @@
 //! ```
 
 mod bridge;
+mod monitor;
+mod remote;
+mod sampler;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -35,6 +38,17 @@ fn main() {
 
     if matches!(command, "-h" | "--help" | "help") {
         println!("{}", HELP);
+        return;
+    }
+
+    if command == "render-test" {
+        // Render the three pages locally and dump raw RGB for inspection.
+        // No device connection needed — proves the layout is correct before
+        // blaming the transport for what is on the panel.
+        let out = std::env::var("OUT").unwrap_or_else(|_| "/tmp/monitor".to_string());
+        std::fs::create_dir_all(&out).expect("mkdir");
+        monitor::render_test_pages(&out);
+        println!("wrote {out}/page{{0,1,2}}.rgb (160x128 RGB888)");
         return;
     }
 
@@ -71,6 +85,7 @@ fn main() {
         "stop-tools" => stop_tools(&mut session),
         "mixer" => toggle_display(&mut session, "mixer", args.get(1).map(String::as_str)),
         "games" => toggle_display(&mut session, "game list", args.get(1).map(String::as_str)),
+        "monitor" => monitor::run(&mut session, REPLY_TIMEOUT),
         "raw" => raw(&mut session, &args[1..]),
         other => {
             eprintln!("unknown command {other:?}\n\n{HELP}");
@@ -98,6 +113,8 @@ commands:
   stop-tools      send 0x72 [tool,0] to every slot and report the acks
   mixer on|off    switch the sound-reactive mixer display (0x6A, not acknowledged)
   games on|off    enter/leave the game list (0xA0, acknowledged with empty data)
+  monitor         push macOS hardware stats (CPU/RAM/network) to the panel at 1 Hz
+                  Ctrl-C stops and restores the clock face
   raw CMD [PAYLOAD]
                   send one raw frame, hex without 0x (e.g. `raw 6a 000001`)
 

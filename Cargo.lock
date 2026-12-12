@@ -80,6 +80,7 @@ name = "minitoo-cli"
 version = "0.1.0"
 dependencies = [
  "divoom-core",
+ "libc",
  "serde_json",
 ]
 

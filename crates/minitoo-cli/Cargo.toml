@@ -13,3 +13,6 @@ path = "src/main.rs"
 [dependencies]
 divoom-core = { path = "../divoom-core", features = ["zstd"] }
 serde_json.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
