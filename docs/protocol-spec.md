@@ -167,7 +167,25 @@ App 的「相簿」用它把一张 JPEG 送进设备的相册并轮播。
 
 脚本：`scripts/send_photo.py`。
 
-### 3.5 显示开关 0x6A 和 0xA0
+### 3.5 自定义槽（0x8C / 0x8D / 0xB1）—— MiniToo 不支持
+
+从反编译源码解出了完整格式（`LightMakeNewModel.y()`、`CmdManager.java:806-835`）：
+
+```text
+0x8C START: 00 totalBlobLength:u32LE slot:u8
+0x8C DATA:  01 totalBlobLength:u32LE chunkIndex:u16LE chunk[<=256]
+0x8C END:   02
+```
+
+blob 与 `0x8B` 显示文件完全同构（`25 | frameCount | speed | rows | cols | zstdLen | zstd`）。
+
+**但 MiniToo 对这三种命令的 START 全部静默**（`0x8C`、`0x8D`、`0xB1` 均实测无 ACK，
+`BD 2B 00` 同步后重试仍无）。App 的功能入口里也没有自定义表盘——
+MiniToo 有像素涂鸦（`0x8B` 临时显示），没有持久自定义槽。
+
+Rust core 保留了 `CustomFaceFile` 实现（供支持的机型），但**不要在 MiniToo 上调用**。
+
+### 3.6 显示开关 0x6A 和 0xA0
 
 这是两条**切换显示模式**的命令，不是工具，也不走 JSON。
 
@@ -250,8 +268,8 @@ App 的「相簿」用它把一张 JPEG 送进设备的相册并轮播。
 | 查询电源频道 | `0x8A` | `[0]` / `[1]` | 已发送，无应答（无状态探针） | `SPP_SET_POWER_CHANNEL (138)`；`CmdManager.g0()`（`{0}`）与 `CmdManager.W2(int)`（`{1,channel}`） |
 | 设置 / 查询连接标志 | `0xAF` / `0x1E` | `[0\|1]` / 空 | **无应答；`0xAF 01` 后设备进入息屏** | `SPP_SET_CONNECTED_FLAG (175)` / `SPP_GET_CONNECTED_FLAG (30)`；原 App 连接成功后发 `0xAF 01`（`u.java:64-70`）。副作用未确认，**暂不使用** |
 | 息屏 / 亮屏（补记） | `0xBD` | `[0x2F, 0\|1]` | **Mac 实机验证通过（含肉眼）** | 读回 `2f00` → `2f01`；亮起后仍显示自定义图 |
-| 炫音工厂 进入 / 退出 | `0x6A` | `[0x00, 0x00, on]` | **独立发包 + 人眼确认；无应答** | 见 [§3.5](#35-显示开关-0x6a-和-0xa0) |
-| 趣味游戏 列表进入 / 退出 | `0xA0` | `[0x01, 0x01]` / `[0x00, 0x00]` | **设备应答 `04 A0 55`（空 data）；可见效果未确认** | 见 [§3.5](#35-显示开关-0x6a-和-0xa0) |
+| 炫音工厂 进入 / 退出 | `0x6A` | `[0x00, 0x00, on]` | **独立发包 + 人眼确认；无应答** | 见 [§3.6](#36-显示开关-0x6a-和-0xa0) |
+| 趣味游戏 列表进入 / 退出 | `0xA0` | `[0x01, 0x01]` / `[0x00, 0x00]` | **设备应答 `04 A0 55`（空 data）；可见效果未确认** | 见 [§3.6](#36-显示开关-0x6a-和-0xa0) |
 
 ### 4.3 设备主动推送的 JSON（`BD 0x2B` 同步触发）
 

@@ -289,6 +289,32 @@ impl<T: Transport> Session<T> {
         Ok(self.pump_chunks(file.chunk_frames(), 10.0, timeout))
     }
 
+    /// Write a custom clock-face slot (`0x8C`).
+    ///
+    /// Unlike [`send_display`](Self::send_display) there is no `BD 31`
+    /// pre-start: this is a persistent-slot write, not a mode switch. The
+    /// transfer is closed by an explicit end frame.
+    ///
+    /// # Errors
+    /// As [`send_display`](Self::send_display).
+    pub fn send_custom_face(
+        &mut self,
+        file: &crate::display::CustomFaceFile,
+        timeout: Duration,
+    ) -> Result<TransferReport> {
+        self.send(&file.start_frame())?;
+        let ack = self.wait_ack(Command::CustomFace, timeout)?;
+        if classify(ack.acked_cmd, &ack.data) != TransferSignal::Ready {
+            return Err(Error::UnexpectedReply(format!(
+                "device did not accept the custom-face start: {:02x?}",
+                ack.data
+            )));
+        }
+        let report = self.pump_chunks(file.chunk_frames(), 10.0, timeout);
+        self.send(&file.end_frame())?;
+        Ok(report)
+    }
+
     /// Upload a photo to the album (`0x8F`).
     ///
     /// On success the device starts a slideshow; recover with

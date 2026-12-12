@@ -86,6 +86,7 @@ fn main() {
         "mixer" => toggle_display(&mut session, "mixer", args.get(1).map(String::as_str)),
         "games" => toggle_display(&mut session, "game list", args.get(1).map(String::as_str)),
         "monitor" => monitor::run(&mut session, REPLY_TIMEOUT),
+        "custom-face" => custom_face(&mut session, &args[1..]),
         "raw" => raw(&mut session, &args[1..]),
         other => {
             eprintln!("unknown command {other:?}\n\n{HELP}");
@@ -113,8 +114,9 @@ commands:
   stop-tools      send 0x72 [tool,0] to every slot and report the acks
   mixer on|off    switch the sound-reactive mixer display (0x6A, not acknowledged)
   games on|off    enter/leave the game list (0xA0, acknowledged with empty data)
-  monitor         push macOS hardware stats (CPU/RAM/network) to the panel at 1 Hz
+  monitor         push hardware stats to the panel (Mac/Wuying/Phone pages)
                   Ctrl-C stops and restores the clock face
+  custom-face N   write a test pattern into custom slot N (0x8C) and show it
   raw CMD [PAYLOAD]
                   send one raw frame, hex without 0x (e.g. `raw 6a 000001`)
 
@@ -209,6 +211,51 @@ fn toggle_display(
         Err(e) => return Err(e),
     }
     println!("   sent; the visible result needs a human to confirm");
+    Ok(())
+}
+
+/// Write a test pattern into a custom clock-face slot and switch to it.
+///
+/// Uses 0x8C (modern custom-slot write) with the same blob format as 0x8B,
+/// then `BD 17 <slot>` to make the device show that slot.
+fn custom_face(session: &mut Session<BridgeTransport>, args: &[String]) -> divoom_core::Result<()> {
+    use divoom_core::display::{CustomFaceFile, DisplayFile, ZstdCompressor};
+    use divoom_core::panel::Panel;
+    use divoom_core::render::{Color, Framebuffer};
+
+    let slot: u8 = args
+        .first()
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(|| divoom_core::Error::Transport("usage: custom-face <slot 0-9>".into()))?;
+
+    // Draw a recognisable pattern: slot number in large digits + coloured band.
+    let panel = Panel::MINITOO;
+    let mut fb = Framebuffer::new(panel);
+    fb.fill(Color::BLACK);
+    fb.fill_rect(0, 0, 160, 20, Color(0, 60, 120));
+    fb.draw_text(8, 6, &format!("CUSTOM SLOT {}", slot), Color::WHITE);
+    // Big slot digit in the middle.
+    fb.draw_text(64, 50, &format!("{}", slot), Color::YELLOW);
+    fb.draw_bar(8, 90, 144, 12, (slot as f32 + 1.0) / 10.0, Color::GREEN);
+
+    let raw = fb.into_bytes();
+    let display = DisplayFile::build(&[&raw], 1000, panel, &ZstdCompressor::with_level(3))?;
+    let face = CustomFaceFile::new(display, slot);
+
+    println!("writing custom slot {}...", slot);
+    let report = session.send_custom_face(&face, Duration::from_secs(10))?;
+    println!(
+        "sent: {} chunks, {} writes, {} retransmits",
+        report.chunks,
+        report.writes,
+        report.retransmits.len()
+    );
+
+    // Switch the device to that slot: BD 17 <slot> (USE_USER_DEFINE_INDEX).
+    let select = divoom_core::Frame::new(0xBD, vec![0x17, slot]);
+    println!("selecting slot {} (BD 17 {:02x})", slot, slot);
+    session.send(&select)?;
+    println!("sent; the visible result needs a human to confirm");
     Ok(())
 }
 

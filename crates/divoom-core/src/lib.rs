@@ -86,7 +86,7 @@ pub mod transport;
 
 pub use command::{Command, Ext, ScreenState};
 pub use config::SysConf;
-pub use display::{DisplayFile, PhotoFile};
+pub use display::{CustomFaceFile, DisplayFile, PhotoFile};
 pub use error::{Error, Result};
 pub use frame::{Ack, Frame, StreamParser};
 pub use panel::Panel;

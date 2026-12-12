@@ -294,6 +294,67 @@ fn chunk_frames(cmd: Command, bytes: &[u8]) -> Vec<Frame> {
         .collect()
 }
 
+/// A custom clock-face write for `0x8C`.
+///
+/// The payload is exactly a [`DisplayFile`] blob; what changes is the envelope:
+/// the start frame carries a persistent `slot`, and an explicit end frame
+/// (`0x02`) closes the write. Source: `LightMakeNewModel.y()` and
+/// `CmdManager.java:806-835` in the decompiled App.
+///
+/// Layout (verified against the App source, hardware confirmation pending):
+/// ```text
+/// START 8C: 00 totalBlobLength:u32LE slot:u8
+/// DATA  8C: 01 totalBlobLength:u32LE chunkIndex:u16LE chunk[<=256]
+/// END   8C: 02
+/// ```
+#[derive(Debug, Clone)]
+pub struct CustomFaceFile {
+    display: DisplayFile,
+    slot: u8,
+}
+
+impl CustomFaceFile {
+    /// Wrap a display file for a persistent `slot`.
+    #[must_use]
+    pub fn new(display: DisplayFile, slot: u8) -> Self {
+        Self { display, slot }
+    }
+
+    /// The slot this write targets.
+    #[must_use]
+    pub fn slot(&self) -> u8 {
+        self.slot
+    }
+
+    /// The underlying display file.
+    #[must_use]
+    pub fn display(&self) -> &DisplayFile {
+        &self.display
+    }
+
+    /// Start frame: `00 totalLen:u32LE slot`.
+    #[must_use]
+    pub fn start_frame(&self) -> Frame {
+        let mut payload = Vec::with_capacity(6);
+        payload.push(0x00);
+        payload.extend_from_slice(&(self.display.as_bytes().len() as u32).to_le_bytes());
+        payload.push(self.slot);
+        Frame::command(Command::CustomFace, payload)
+    }
+
+    /// Data frames: identical chunking to a display push, command `0x8C`.
+    #[must_use]
+    pub fn chunk_frames(&self) -> Vec<Frame> {
+        chunk_frames(Command::CustomFace, self.display.as_bytes())
+    }
+
+    /// End frame: bare `0x02`.
+    #[must_use]
+    pub fn end_frame(&self) -> Frame {
+        Frame::command(Command::CustomFace, vec![0x02])
+    }
+}
+
 /// What an acknowledgement from the device asks the sender to do next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransferSignal {
@@ -418,6 +479,35 @@ mod tests {
         fn compress(&self, raw: &[u8]) -> Result<Vec<u8>> {
             Ok(raw.iter().map(|b| b ^ 0x5A).collect())
         }
+    }
+
+    #[test]
+    fn custom_face_envelope() {
+        // From the decompiled App: LightMakeNewModel.y / CmdManager 806-835.
+        // START `00 len:u32LE slot`, DATA `01 len:u32LE idx:u16LE chunk`,
+        // END `02`. The blob itself is byte-identical to a display file.
+        let panel = Panel::MINITOO;
+        let frame = vec![0u8; panel.frame_bytes()];
+        let display = DisplayFile::build(&[&frame], 1000, panel, &XorCompressor).unwrap();
+        let face = CustomFaceFile::new(display, 3);
+
+        let start = face.start_frame();
+        assert_eq!(start.cmd, 0x8C);
+        assert_eq!(start.payload[0], 0x00);
+        assert_eq!(
+            u32::from_le_bytes(start.payload[1..5].try_into().unwrap()) as usize,
+            face.display().as_bytes().len()
+        );
+        assert_eq!(start.payload[5], 3, "slot");
+
+        let chunks = face.chunk_frames();
+        assert!(!chunks.is_empty());
+        assert_eq!(chunks[0].cmd, 0x8C);
+        assert_eq!(chunks[0].payload[0], 0x01);
+
+        let end = face.end_frame();
+        assert_eq!(end.cmd, 0x8C);
+        assert_eq!(end.payload, vec![0x02]);
     }
 
     #[test]

@@ -57,6 +57,11 @@ pub enum Command {
     LeaveMessage = 0x7E,
     /// `0x8B` — Zstandard display file (`SPP_NEW_GIF_2020`).
     Display = 0x8B,
+    /// `0x8C` — custom clock-face slot write (`SPP_APP_NEW_USER_DEFINE2020`).
+    ///
+    /// Carries the same encoded blob as [`Command::Display`], but the start
+    /// frame names a persistent `slot` and the transfer ends with `0x02`.
+    CustomFace = 0x8C,
     /// `0x8F` — album photo (`SPP_LOCAL_PICTURE`).
     AlbumPhoto = 0x8F,
     /// `0x9F` — hot pause file send (`SPP_HOT_PAUSE_FILE_SEND`).
