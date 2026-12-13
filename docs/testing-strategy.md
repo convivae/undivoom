@@ -92,17 +92,26 @@ python: 31.16                  ← 对
 
 随机数用确定性 xorshift，失败可复现。
 
-## T3：假设备（待做）
+## T3：有状态假设备（已实现）
 
-`MockTransport` 已能脚本化应答，但还没有**有状态**的模拟设备。缺的是：
+`crates/divoom-core/src/mock_device.rs` 提供 `MockDevice`，直接实现 `Transport`，
+可以像真机一样传给 `Session`。它不是简单脚本回放，而是维护：
 
-- 接受 start 帧后进入接收态
-- 遇到索引跳变时**主动请求重传**
-- 逐块 ACK，节奏提示（`0xBD 0x13`）
-- 主动推送 `Channel/DeviceGetMyClock` 等请求
-- 可注入：丢包、延迟、状态错误
+- 音量、屏幕开关、当前表盘、已注册表盘列表、歌词配置、存储状态
+- `0x8B` 显示、`0x8C` 自定义表盘、`0xBE` 服务器文件的接收进度
+- START ACK、索引跳变时的重传请求、重复块忽略、完成状态
+- `BD 2B 00` 后主动推送 `Channel/DeviceGetMyClock`
+- 静默 JSON 命令（切表盘、注册 ClockList）与有应答 JSON（存储、歌词配置）
 
-有了它才能测 `Session` 的重传、超时、恢复流程——这些是黄金字节测试覆盖不到的。
+可注入 `MockFault::{DropNextAck, RejectNextStart, DisconnectOnSend}`，
+并可通过 `MockDeviceConfig::reply_latency` 设置应答延迟。
+
+**硬件事实优先**：MiniToo 的 `0x8B` 实测只有 START ACK，数据块没有逐块 ACK；
+因此 mock 也只在索引跳变时发 `04 8B 55 01 <missing:u16LE>`，没有伪造逐块 ACK。
+`0xBD 0x13` 节奏提示属于其它固件路径，本 mock 不模拟。
+
+覆盖的会话行为包括：静音回读、显示传输完成、缺失块重传、自定义表盘、
+服务器文件、时钟恢复、丢 START ACK 超时、拒绝 START、链路断开。
 
 ## T4：实机冒烟（需要人）
 
@@ -116,10 +125,10 @@ python: 31.16                  ← 对
 ## 每次改动的检查清单
 
 ```bash
-cargo test -p divoom-core                  # 123 个测试
+cargo test -p divoom-core                  # 140 个测试
 cargo clippy -p divoom-core --all-targets  # 必须零警告
 cargo doc -p divoom-core --no-deps         # 必须零警告
-python3 scripts/diff_core.py               # 62 个向量必须全一致
+python3 scripts/diff_core.py               # 68 个向量必须全一致
 python3 scripts/check_doc_anchors.py       # 文档锚点
 ```
 

@@ -51,6 +51,7 @@ assert_eq!(slot.to_frame().unwrap().payload, hex("01000101000022000000"));
 | `config` | 系统配置（整份覆盖） | `SysConf` |
 | `device` | 音量、屏幕、表盘、恢复、时间、天气 | `WallClock` `Weather` `RecoveryStep` |
 | `transport` | 字节通道抽象 + 内存 mock | `Transport` `MockTransport` |
+| `mock_device` | 有状态假设备、故障注入 | `MockDevice` `MockFault` |
 | `session` | 一条连接：请求/响应匹配与高层操作 | `Session` `TransferReport` |
 
 依赖只有 `serde` / `serde_json` / `thiserror` / `zstd`（`zstd` 可关）。

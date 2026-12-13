@@ -23,6 +23,7 @@
 //! | [`config`] | `Sys/SetConf` — full-replace semantics |
 //! | [`device`] | volume, screen, clock faces, recovery, time sync, weather |
 //! | [`transport`] | the byte-channel trait and an in-memory mock |
+//! | [`mock_device`] | stateful protocol simulator with fault injection |
 //! | [`session`] | one connection: request/response matching and high-level operations |
 //!
 //! # Safety rules encoded in the API
@@ -77,6 +78,7 @@ pub mod device;
 pub mod display;
 pub mod error;
 pub mod frame;
+pub mod mock_device;
 pub mod panel;
 pub mod render;
 pub mod schedule;
@@ -89,6 +91,9 @@ pub use config::SysConf;
 pub use display::{CustomFaceFile, DisplayFile, PhotoFile, ServerFile};
 pub use error::{Error, Result};
 pub use frame::{Ack, Frame, StreamParser};
+pub use mock_device::{
+    MockDevice, MockDeviceConfig, MockDisplayMode, MockFault, MockState, MockStats,
+};
 pub use panel::Panel;
 pub use render::{Color, Framebuffer};
 pub use session::Session;
