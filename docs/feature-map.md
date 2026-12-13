@@ -50,7 +50,7 @@
 | 早安唤醒 | `Alarm/Set`（`AlarmTime` = epoch 秒） | ✅ |
 | 音乐 | `0x08/09/0A/0B`、`BD 32/34/36` | 📦 |
 | 炫音工厂 | **显示开关：`0x6A [00,00,01]` / `[00,00,00]`**（无应答）；`Mixer/*` JSON 实测为死代码 | ✅ |
-| 温馨留言 | 页面 `WifiVoiceFragment`，**打开不发帧**；`0x7E`（同 `p027c4.h` 编码器）+ `Voice/*` | 📦 |
+| 温馨留言 | `Voice/Upload` JSON → `BD 29 <id>` → `0xBE` AAC 文件传输 → `Voice/Marked` | ✅（App 实抓，未独立重放） |
 | 白噪声 | `WhiteNoise/Get` / `Set{EndStatus,OnOff,Time,Volume[8]}` | ✅ |
 | 定时开关 | `0x1F` 8 槽 | ✅ |
 | 时间安排 | `TimePlan/*`（`PlanItemStart/End` = 当天秒数） | ✅ |

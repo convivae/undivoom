@@ -289,6 +289,30 @@ impl<T: Transport> Session<T> {
         Ok(self.pump_chunks(file.chunk_frames(), 10.0, timeout))
     }
 
+    /// Send a file requested by the device (`0xBE`).
+    ///
+    /// The device first asks for it with `BD 29 <idLen:u8> <attachmentId>`.
+    /// This method does not fetch the attachment: the caller supplies the bytes
+    /// already downloaded from the server. There is no end frame.
+    ///
+    /// # Errors
+    /// As [`send_display`](Self::send_display).
+    pub fn send_server_file(
+        &mut self,
+        file: &crate::display::ServerFile,
+        timeout: Duration,
+    ) -> Result<TransferReport> {
+        self.send(&file.start_frame())?;
+        let ack = self.wait_ack(Command::ServerFile, timeout)?;
+        if classify(ack.acked_cmd, &ack.data) != TransferSignal::Ready {
+            return Err(Error::UnexpectedReply(format!(
+                "device did not accept the server-file start: {:02x?}",
+                ack.data
+            )));
+        }
+        Ok(self.pump_chunks(file.chunk_frames(), 6.0, timeout))
+    }
+
     /// Write a custom clock-face slot (`0x8C`).
     ///
     /// Unlike [`send_display`](Self::send_display) there is no `BD 31`

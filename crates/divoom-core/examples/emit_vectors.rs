@@ -234,6 +234,17 @@ fn main() {
         &device::set_volume_frame(0).unwrap().encode(),
     );
     push_hex(&mut lines, "volume/mute", &device::mute_frame().encode());
+    let server_file = divoom_core::ServerFile::new(b"hello".to_vec(), b"id".to_vec());
+    push_hex(
+        &mut lines,
+        "server-file/start",
+        &server_file.start_frame().encode(),
+    );
+    push_hex(
+        &mut lines,
+        "server-file/chunk-0",
+        &server_file.chunk_frames()[0].encode(),
+    );
     push_hex(&mut lines, "mixer/on", &device::mixer_frame(true).encode());
     push_hex(
         &mut lines,

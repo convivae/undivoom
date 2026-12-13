@@ -1361,3 +1361,36 @@ cargo run -q -p minitoo-cli -- raw 6a 000000     # 只发这一条，不做任�
 出问题时按顺序做：**先停工具槽，再走表盘恢复**，不要只做后者。
 
 （同理：番茄钟仍然只能靠设备物理返回键退出，见 §3.3。）
+
+
+## 实验 27：Maestro 实际录音，解开温馨留言完整链路
+
+此前只读源码时把温馨留言归到 `0x7E`，且认为「打开页面不发帧」等于没有设备协议。
+这次通过 Maestro 进入 `WifiVoiceFragment`，长按录制 3 秒并松开发送，同时抓 logcat + HCI。
+
+### 观察到的时序
+
+1. 页面打开：只有 `Device/GetStorageStatus` 与服务器 `Voice/GetPixel`，没有蓝牙留言命令。
+2. 松开发音：App 先调服务器 `Voice/Upload`，随后通过 SPP 发 `Voice/Upload` JSON。
+3. 设备回 `BD 29 <AttachmentId>`（`SPP_SECOND_GET_NORMAL_FILE_INFO`）。
+4. App 按 id 从服务器下载文件，再用 `0xBE` 传给设备。
+5. 传输完成，设备回 `Voice/Marked` JSON。
+
+### `0xBE` 实测格式
+
+```text
+START: 00 fileLength:u32LE idLength:u8 AttachmentId
+DATA:  01 fileLength:u32LE chunkIndex:u16LE chunk[<=256]
+ACK:   04 BE 55 00 01
+```
+
+录音文件回读为 AAC-LC / 44.1kHz / 单声道，14,864 字节，59 块（index 0..58）。
+没有 END 帧。源码 `bluetooth/g.java:i()` 与 `u.java:334` 对该命令的描述和实测一致。
+
+### 纠正的结论
+
+- **`0x7E`/`0x7F` 不是 MiniToo 温馨留言的实际路径**，只是 legacy GIF 接口。
+- 「打开页面不发帧」依然成立，但**真正操作时才出现协议**，不能据此判死。
+- `0xBE` 是通用文件传输命令，不只为语音；像素文件也复用（`g.java:j()`）。
+
+证据保存在 `artifacts/evidence/voice/`（Git 忽略，含用户录音，禁止提交）。

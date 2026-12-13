@@ -112,6 +112,8 @@ def main() -> int:
     push_hex("volume/read", frame(0x09))
     push_hex("volume/set-0", frame(0x08, b"\x00"))
     push_hex("volume/mute", frame(0x08, b"\x00"))
+    push_hex("server-file/start", frame(0xBE, b"\x00\x05\x00\x00\x00\x02id"))
+    push_hex("server-file/chunk-0", frame(0xBE, b"\x01\x05\x00\x00\x00\x00\x00hello"))
     push_hex("mixer/on", frame(0x6A, b"\x00\x00\x01"))
     push_hex("mixer/off", frame(0x6A, b"\x00\x00\x00"))
     push_hex("games/enter", frame(0xA0, b"\x01\x01"))

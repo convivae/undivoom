@@ -355,6 +355,85 @@ impl CustomFaceFile {
     }
 }
 
+/// A file transferred after the device asks for it (`0xBE`).
+///
+/// The 温馨留言 flow is: App sends `Voice/Upload` JSON, the device answers
+/// `BD 29 <idLen:u8> <attachmentId>`, the App downloads that attachment, then
+/// sends its bytes here. The device finally emits a `Voice/Marked` JSON.
+///
+/// Wire layout, captured on MiniToo with a 14,864-byte AAC recording:
+/// ```text
+/// START: 00 fileLength:u32LE idLength:u8 attachmentId
+/// DATA:  01 fileLength:u32LE chunkIndex:u16LE chunk[<=256]
+/// ```
+/// There is no explicit end frame. The start is acknowledged with
+/// `04 BE 55 00 01`; `04 BE 55 01 <index:u16LE>` requests retransmission.
+#[derive(Debug, Clone)]
+pub struct ServerFile {
+    bytes: Vec<u8>,
+    id: Vec<u8>,
+}
+
+impl ServerFile {
+    /// Build a transfer from file bytes and the device-supplied attachment id.
+    #[must_use]
+    pub fn new(bytes: impl Into<Vec<u8>>, id: impl Into<Vec<u8>>) -> Self {
+        Self {
+            bytes: bytes.into(),
+            id: id.into(),
+        }
+    }
+
+    /// File length announced to the device.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.bytes.len()
+    }
+
+    /// Whether the file is empty.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.bytes.is_empty()
+    }
+
+    /// The attachment id supplied by the device's `BD 29` request.
+    #[must_use]
+    pub fn id(&self) -> &[u8] {
+        &self.id
+    }
+
+    /// The file bytes.
+    #[must_use]
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// Start frame: `00 length:u32LE idLength:u8 id`.
+    ///
+    /// # Panics
+    /// Panics if the attachment id exceeds 255 bytes, which cannot be
+    /// represented by the protocol.
+    #[must_use]
+    pub fn start_frame(&self) -> Frame {
+        assert!(
+            self.id.len() <= u8::MAX as usize,
+            "attachment id exceeds 255 bytes"
+        );
+        let mut payload = Vec::with_capacity(6 + self.id.len());
+        payload.push(0x00);
+        payload.extend_from_slice(&(self.bytes.len() as u32).to_le_bytes());
+        payload.push(self.id.len() as u8);
+        payload.extend_from_slice(&self.id);
+        Frame::command(Command::ServerFile, payload)
+    }
+
+    /// Data frames: `01 length:u32LE index:u16LE chunk`.
+    #[must_use]
+    pub fn chunk_frames(&self) -> Vec<Frame> {
+        chunk_frames(Command::ServerFile, &self.bytes)
+    }
+}
+
 /// What an acknowledgement from the device asks the sender to do next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransferSignal {
@@ -473,12 +552,34 @@ impl ChunkSender {
 mod tests {
     use super::*;
 
+    fn hex(text: &str) -> Vec<u8> {
+        (0..text.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
     /// Deterministic stand-in so tests do not depend on a codec.
     struct XorCompressor;
     impl Compressor for XorCompressor {
         fn compress(&self, raw: &[u8]) -> Result<Vec<u8>> {
             Ok(raw.iter().map(|b| b ^ 0x5A).collect())
         }
+    }
+
+    #[test]
+    fn server_file_envelope_matches_capture() {
+        // Captured shape from 温馨留言: START 00 len:u32LE idLen:u8 id;
+        // DATA 01 len:u32LE idx:u16LE chunk. Values here are synthetic.
+        let file = ServerFile::new(b"hello".to_vec(), b"id".to_vec());
+        assert_eq!(
+            file.start_frame().encode(),
+            hex("010b00be00050000000269649d0102")
+        );
+        assert_eq!(
+            file.chunk_frames()[0].encode(),
+            hex("010f00be0105000000000068656c6c6fe70202")
+        );
     }
 
     #[test]

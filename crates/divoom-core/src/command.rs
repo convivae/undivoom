@@ -66,6 +66,12 @@ pub enum Command {
     AlbumPhoto = 0x8F,
     /// `0x9F` — hot pause file send (`SPP_HOT_PAUSE_FILE_SEND`).
     HotPause = 0x9F,
+    /// `0xBE` — transfer a file requested by the device (`SPP_SECOND_SEND_SERVER_FILE_INFO`).
+    ///
+    /// Used by 温馨留言 to deliver the AAC recording named by a `BD 29`
+    /// request. The start frame carries the file length and the server file id;
+    /// data frames carry 256-byte chunks. There is no end frame.
+    ServerFile = 0xBE,
     /// `0xA0` — game list enter/exit.
     ///
     /// `[01,01]` when the game list opens, `[00,00]` when it closes. The device
@@ -99,6 +105,8 @@ pub enum Ext {
     GetDeviceInfo = 0x2B,
     /// `0x2D` — circular `0x8B` variant (untested).
     Circular = 0x2D,
+    /// `0x29` — device requests a normal file by server id (`BD 29 <len:u8> <id>`).
+    GetNormalFileInfo = 0x29,
     /// `0x2F` — screen on/off/query.
     ScreenCtrl = 0x2F,
     /// `0x31` — pre-start a display transfer.

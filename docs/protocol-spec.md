@@ -215,6 +215,35 @@ Rust core 保留了 `CustomFaceFile` 实现（供支持的机型），但**不�
 `0x6A` **不走 `writePixel` 日志**（对比 `0x8B` 等会打印 `writePixel <cmd> <len>`），
 所以只看 logcat 会完全漏掉这条命令——它最早就是从 HCI 里捞出来的。
 
+### 3.7 温馨留言：JSON 通知 + `BD 29` 拉取 + `0xBE` 传音频
+
+之前把温馨留言记成 `0x7E`，这是**错的**。用 Maestro 实际录音并发送后，
+MiniToo 的完整链路是：
+
+```text
+APP→DEV  JSON Voice/Upload {AttachmentId, Command, DeviceId, DevicePassword,
+                            Length:0, RecordTime, Token, UserId}
+DEV→APP  ACK BD 55 29 <idLen:u8> <AttachmentId>
+APP→DEV  0xBE START  00 fileLength:u32LE idLen:u8 AttachmentId
+APP→DEV  0xBE DATA   01 fileLength:u32LE chunkIndex:u16LE chunk[<=256] × N
+DEV→APP  ACK BE 55 00 01
+DEV→APP  JSON Voice/Marked {AttachmentId, Command}
+```
+
+关键点：
+
+- `BD 29` 是 `SPP_SECOND_GET_NORMAL_FILE_INFO`：设备把服务器文件 id 发给 App，
+  App **从服务器下载该文件**，再通过 `0xBE` 回传。不是设备自己去服务器拉取。
+- `0xBE` 是通用文件传输命令 `SPP_SECOND_SEND_SERVER_FILE_INFO`，语音只是其一种载荷；
+  像素文件也复用同一命令（`bluetooth/g.java:i()`）。
+- 本次录音传输的是 **AAC-LC、44.1kHz、单声道**，14,864 字节、59 块。
+- `0xBE` **没有 END 帧**；START ACK 为 `04 BE 55 00 01`，
+  `04 BE 55 01 <index:u16LE>` 要求重传。
+- `Voice/Marked` 是设备发回的 JSON，表示设备已处理这条留言。
+- `0x7E`/`0x7F` 是 legacy 留言 GIF 路径，MiniToo 的 App 实际没有走。
+
+证据：`artifacts/evidence/voice/`（本地私有，含录音，不入 Git）。
+
 ## 4. 设备控制命令清单
 
 ### 4.1 `0x01 (SPP_JSON)` 通道（已实机验证部分指令）
@@ -456,7 +485,7 @@ Device/SetUTC → Tomato/ListCount → Tomato/SendOneByOne ×2 → Channel/Devic
 | 私密聊聊 | `ChatEnterFragment` | **无独有命令** | — |
 | 时间安排 | `WIfiPlannerMainFragment` | **无独有命令**（`TimePlan/*` 属周期握手） | — |
 | 纪念日 | `WifiMemorialFragment` | **无独有命令** | — |
-| 温馨留言 | `WifiVoiceFragment` | **无独有命令** | — |
+| 温馨留言 | `WifiVoiceFragment` | `Voice/Upload` → `BD 29` → `0xBE` → `Voice/Marked` | 见 §3.7 |
 | 番茄时钟 | `TomatoMainFragment` | 无独有命令（列表在周期握手内） | — |
 | 早安唤醒 / 音乐 / 定时开关 / 秒表 / 倒计时 / 天气预报 / 像素填色 / AI绘画 | 各自 Fragment | **无独有命令** | — |
 

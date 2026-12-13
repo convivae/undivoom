@@ -11,7 +11,8 @@
 | App → 设备（JSON over SPP） | 设备固件 | `Device/GetStorageStatus`、`Channel/SetBrightness` |
 | App → 设备（二进制 over SPP） | 设备固件 | `0x8B` 显示、`0x71/0x72` 工具、`0x1F` 开关机 |
 
-**只有出现在 `HttpCommand.DeviceAndServerCmd` 里的命令才会被发给设备。**
+**大多数**发给设备的 JSON 来自 `HttpCommand.DeviceAndServerCmd`，但并非全部：
+温馨留言的 `Voice/Upload` 是页面直接通过 SPP 发送的，不在这个白名单里。
 即使如此，MiniToo 固件也只应答其中一小部分——见 §3。
 
 ## 2. 设备侧白名单（50 条，`scripts/device_json_cmds.json`）
@@ -46,15 +47,18 @@ Tools/SetTimer           Voice/SendText
 
 ## 3. MiniToo 实际应答的 JSON 命令（实测）
 
-逐个探测 50 条白名单后，**只有一条**会回 JSON：
+逐个探测 50 条白名单后，只有一条会回 JSON；后续实验又确认了第二条：
 
 | 命令 | 应答 |
 | --- | --- |
 | `Device/GetStorageStatus` | `{"Command":"Device/GetStorageStatus","Full":0}` |
+| `Lyric/GetConfig` | `{"Command":"Lyric/GetConfig","Background":N,"TextEffect":N}` |
 
-其余（`Tools/Get*`、`Channel/GetOnOffScreen`、`Channel/GetAmbientLight`、
-`Channel/GetRGBInfo`、`Channel/GetAlbumTime`、`Photo/GetAlbumList` 等）
-**全部静默无应答**，补 `DeviceId` 字段也一样。
+白名单里其余 `Tools/Get*`、`Channel/GetOnOffScreen`、`Channel/GetAmbientLight`、
+`Channel/GetRGBInfo` 等静默无应答，补 `DeviceId` 字段也一样。
+
+白名单之外，温馨留言还会实际发送 `Voice/Upload`，设备回 `BD 29` 要求传文件，
+传输后回 `Voice/Marked` JSON（见 `protocol-spec.md` §3.7）。
 
 **推论**：
 

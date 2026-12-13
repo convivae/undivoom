@@ -66,6 +66,8 @@
 - [x] 排查文字通道：`Danmaku/SendBlueText`、`Danmaku/SetBlueConfig`、`Danmaku/SendFace`、`Voice/SendText` **均不渲染**（实验 17.2）
 - [x] 确认 App 侧无任何歌词文本解析/推送 → 歌词文字来自设备端音乐
 - [x] 确认设备无本地音乐源（`0x07` 返回空列表）
+- [ ] **监控断线自动重连**：实测 2h17m 稳定运行后，设备被切走导致 SPP 桥 Broken pipe。
+      当前行为是干净退出+恢复时钟（正确），但常驻菜单栏 App 需要检测断线→自动重连→恢复推送
 - [ ] 扫描 `Background` 全取值区间，绘制“歌词背景 / 图片轮播”映射表
 - [x] LED 文字子系统 `0x86`/`0x87`、`Led/SetText` **同样不渲染**（实验 17.3）
 - [x] **替代方案已实现**：文字渲染成 128×128 帧 → `0x8B` 播放
@@ -183,7 +185,8 @@
 - [ ] `Weather/SendCurrent`、`Weather/Send5Days`、`Weather/SearchCity`
 
 ### B9 留言 / 涂鸦
-- [ ] `0x7E`/`0x7F`（与 `0x8F` 同族编码器，未实机触发）
+- [x] 温馨留言：Maestro 实抓完整链路（`Voice/Upload` → `BD 29` → `0xBE` AAC → `Voice/Marked`）；
+      `0x7E`/`0x7F` 是 legacy，MiniToo App 不走。core 已实现 `ServerFile`，未独立重放录音
 
 ### B10 场景 / 律动
 - [ ] `0xA2 SPP_GET_SCENE`（已探测无差异，需重新确认）、`0xA3/0xA4`
