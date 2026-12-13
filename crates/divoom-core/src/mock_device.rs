@@ -321,6 +321,14 @@ impl MockDevice {
                         .collect();
                 }
             }
+            "Channel/SetCustom" => {
+                if let Some(file_id) = value.get("FileId").and_then(Value::as_str) {
+                    self.stats.device_requests += 1;
+                    let mut data = vec![Ext::GetZstdDecodeFileInfo.as_u8(), file_id.len() as u8];
+                    data.extend_from_slice(file_id.as_bytes());
+                    self.queue_ack(0xBD, 0x55, &data);
+                }
+            }
             "Channel/SetClockSelectId" => {
                 if let Some(id) = value.get("ClockId").and_then(Value::as_u64) {
                     self.state.clock_id = id as u32;
@@ -622,6 +630,29 @@ mod tests {
         assert_eq!(
             session.transport().state().server_files,
             vec![(b"recording".to_vec(), b"aac".to_vec())]
+        );
+    }
+
+    #[test]
+    fn custom_animation_uses_set_custom_bd30_then_server_file() {
+        let device = MockDevice::new();
+        let mut session = Session::new(device);
+        let file = display();
+        let request = json!({
+            "Command": "Channel/SetCustom",
+            "ClockId": 984,
+            "CustomId": 123,
+            "CustomPageIndex": 0,
+            "FileId": "pixel-file-id",
+        });
+        let file_id = session.request_zstd_file(&request, TIMEOUT).unwrap();
+        assert_eq!(file_id, b"pixel-file-id");
+        session
+            .send_server_file(&ServerFile::new(file.as_bytes().to_vec(), file_id), TIMEOUT)
+            .unwrap();
+        assert_eq!(
+            session.transport().state().server_files,
+            vec![(b"pixel-file-id".to_vec(), file.as_bytes().to_vec())]
         );
     }
 

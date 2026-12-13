@@ -1394,3 +1394,53 @@ ACK:   04 BE 55 00 01
 - `0xBE` 是通用文件传输命令，不只为语音；像素文件也复用（`g.java:j()`）。
 
 证据保存在 `artifacts/evidence/voice/`（Git 忽略，含用户录音，禁止提交）。
+
+## 实验 28：Maestro 添加社区像素作品，解开 MiniToo 自定义动画真实路径
+
+之前对 `0x8C/0x8D/0xB1` 的 raw START 探针全部静默，因此文档写成「MiniToo 不支持自定义槽」。
+这个结论**过宽**：它只能说明 legacy 命令没有应答，不能说明 App 的自定义动画功能不存在。
+
+### 操作
+
+1. Maestro 进入「表盘 → 我的表盘 → 自定义动画1」。
+2. 点击列表下方的 `+`，选择「像素社区」里的 *Bunny with scarf*。
+3. 返回编辑页，点右上角保存。
+4. 同步抓 logcat 与 HCI。
+
+### 实际链路
+
+保存时 App 先发：
+
+```json
+{
+  "Command": "Channel/SetCustom",
+  "ClockId": 984,
+  "CustomId": "<server-assigned>",
+  "CustomPageIndex": 0,
+  "FileId": "<server-file-id>",
+  "AuthorId": 0,
+  "GalleryId": 0
+}
+```
+
+随后设备回 `BD 30 <fileIdLen:u8> <FileId>`。App 从服务器下载该像素文件，
+用 `p027c4.h` 重新编码成 Zstd 显示文件，再通过 `0xBE` 传回：
+
+```text
+START: 00 9e020000 33 <51-byte FileId>
+DATA:  01 9e020000 <index:u16LE> <chunk>
+ACK:   04 be 55 00 01
+```
+
+文件总长 670 字节，3 块；头部 `25 04 02 24 04 04 00000294` 与 `0x8B` 显示文件格式一致。
+传输后设备回 `BD 13 01 05 00`（类型/节奏提示）。
+
+### 结论修正
+
+- MiniToo **支持自定义动画**，只是不使用 legacy `0x8C`。
+- 真实路径是 `Channel/SetCustom` → `BD 30` → 服务器下载/重新编码 → `0xBE`。
+- 自定义动画1对应 `ClockId=984`；本次保存时已经选中该槽，因此没有额外的
+  `Channel/SetClockSelectId`。
+- 仅打开编辑页或选择内置示例不会触发文件传输；添加社区作品并保存才触发。
+
+证据：`artifacts/evidence/custom-face/`（Git 忽略，含 Token/DevicePassword 等敏感字段）。

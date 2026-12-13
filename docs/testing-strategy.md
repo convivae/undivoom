@@ -110,8 +110,9 @@ python: 31.16                  ← 对
 因此 mock 也只在索引跳变时发 `04 8B 55 01 <missing:u16LE>`，没有伪造逐块 ACK。
 `0xBD 0x13` 节奏提示属于其它固件路径，本 mock 不模拟。
 
-覆盖的会话行为包括：静音回读、显示传输完成、缺失块重传、自定义表盘、
-服务器文件、时钟恢复、丢 START ACK 超时、拒绝 START、链路断开。
+覆盖的会话行为包括：静音回读、显示传输完成、缺失块重传、legacy 自定义表盘、
+MiniToo 自定义动画（`Channel/SetCustom` → `BD 30` → `0xBE`）、服务器文件、
+时钟恢复、丢 START ACK 超时、拒绝 START、链路断开。
 
 ## T4：实机冒烟（需要人）
 
@@ -125,7 +126,7 @@ python: 31.16                  ← 对
 ## 每次改动的检查清单
 
 ```bash
-cargo test -p divoom-core                  # 140 个测试
+cargo test -p divoom-core                  # 141 个测试
 cargo clippy -p divoom-core --all-targets  # 必须零警告
 cargo doc -p divoom-core --no-deps         # 必须零警告
 python3 scripts/diff_core.py               # 68 个向量必须全一致

@@ -167,9 +167,38 @@ App 的「相簿」用它把一张 JPEG 送进设备的相册并轮播。
 
 脚本：`scripts/send_photo.py`。
 
-### 3.5 自定义槽（0x8C / 0x8D / 0xB1）—— MiniToo 不支持
+### 3.5 自定义动画：`Channel/SetCustom` → `BD 30` → `0xBE`
 
-从反编译源码解出了完整格式（`LightMakeNewModel.y()`、`CmdManager.java:806-835`）：
+**MiniToo 支持自定义动画。** 之前「不支持」的结论只对 legacy `0x8C/0x8D/0xB1`
+命令成立，不能推广到整个功能。Maestro 在「表盘 → 我的表盘 → 自定义动画1」
+添加社区像素作品并保存后，抓到完整链路：
+
+```text
+APP→DEV  JSON Channel/SetCustom {
+          Command, ClockId:984, CustomId, CustomPageIndex:0,
+          FileId, AuthorId:0, GalleryId:0, DeviceId, DevicePassword,
+          Language, LcdIndependence:0, LcdContext:0, PageIndex:0,
+          ParentClockId:0, ParentItemId:"", Token, UserId
+        }
+DEV→APP  ACK BD 55 30 <fileIdLen:u8> <FileId>
+APP→DEV  0xBE START 00 fileLength:u32LE fileIdLen:u8 FileId
+APP→DEV  0xBE DATA  01 fileLength:u32LE chunkIndex:u16LE chunk[<=256] × N
+DEV→APP  ACK BE 55 00 01
+DEV→APP  ACK BD 55 13 01 05 00   (pacing/type hint)
+```
+
+- `BD 30` 是 `SPP_SECOND_GET_ZSTD_DECODE_FILE_INFO`：设备把 `FileId` 发给 App，
+  App 从服务器下载像素文件，使用 `p027c4.h` 重新编码成显示文件，再通过 `0xBE` 回传。
+- 回传字节与 `0x8B` 的 Zstandard 显示文件同构：
+  `25 | frameCount | speed:u16BE | rows | cols | zstdLen:u32BE | zstd`。
+  本次抓到 670 字节、3 块。
+- 自定义动画1对应 `ClockId=984`；保存后设备直接更新该槽，不需要再发
+  `Channel/SetClockSelectId`（本次之前已选中 984）。
+- `CustomId` 是服务器返回的动态标识，不要硬编码；`FileId` 同样由服务器分配。
+
+#### legacy `0x8C` 路径（不是 MiniToo App 的做法）
+
+源码中另有自定义槽格式：
 
 ```text
 0x8C START: 00 totalBlobLength:u32LE slot:u8
@@ -177,13 +206,9 @@ App 的「相簿」用它把一张 JPEG 送进设备的相册并轮播。
 0x8C END:   02
 ```
 
-blob 与 `0x8B` 显示文件完全同构（`25 | frameCount | speed | rows | cols | zstdLen | zstd`）。
-
-**但 MiniToo 对这三种命令的 START 全部静默**（`0x8C`、`0x8D`、`0xB1` 均实测无 ACK，
-`BD 2B 00` 同步后重试仍无）。App 的功能入口里也没有自定义表盘——
-MiniToo 有像素涂鸦（`0x8B` 临时显示），没有持久自定义槽。
-
-Rust core 保留了 `CustomFaceFile` 实现（供支持的机型），但**不要在 MiniToo 上调用**。
+MiniToo 对 `0x8C/0x8D/0xB1` 的 START 静默，但**不能据此说 MiniToo 不支持自定义动画**。
+Rust core 保留 `CustomFaceFile` 作为 legacy 实现；MiniToo 应使用
+`Session::request_zstd_file` + `Session::send_server_file`。
 
 ### 3.6 显示开关 0x6A 和 0xA0
 

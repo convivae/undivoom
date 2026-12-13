@@ -117,20 +117,20 @@
 - 验证方式：肉眼（`scripts/scan_text.py --take-over`，10 步）
 - 结论：文字只能渲染成帧走 `0x8B`（`scripts/lyric_show.py`）或走 AVRCP 原生歌词（实验 18.6/18.7）；A3 关闭
 
-### A4 自定义表盘 / 用户自定义 — ⏸ 只读路径已关闭（实验 21），写入侧暂缓
-- [x] `0x8E`（index 0 / 1）、`BD 15`（用户自定义时间）回读 → **无应答**
-- [x] 文件/字体/解码信息回读 `BD 28/29/2D/30/37/38/3A`、`0x97`、`0x9B`、`Device/GetFileVersion` → **全部无应答**
+### A4 自定义表盘 / 用户自定义 — ✅ App 路径已解开（实验 28）
+- [x] MiniToo **支持自定义动画**：`Channel/SetCustom` → `BD 30 <FileId>` → 下载/重新编码 → `0xBE`
+- [x] 自定义动画1 = `ClockId 984`；本次传输 670 字节 Zstd 显示文件、3 块
+- [x] core 已实现 `Session::request_zstd_file` + `Session::send_server_file`，mock 覆盖完整流程
+- [ ] 独立客户端复现：需先实现服务器文件上传/下载与 PixelBean → DisplayFile 转换
+- [ ] 自定义动画2/3 的 ClockId / CustomId 逐项确认
+- [x] legacy `0x8C/0x8D/0xB1` START 在 MiniToo 静默；`CustomFaceFile` 保留给其它机型，
+      **不再据此判断 MiniToo 不支持自定义动画**
 - [x] `0x6A` 独立发包坐实：`[00,00,01]` 换到炫音工厂画面、`[00,00,00]` 自行回到时钟
       （第三个字节是开关，不是模式号；无应答，只能靠人眼）
 - [ ] `0xA0 [01,01]` 两个字节各自含义未知（推测为「游戏模式 + 进入」）；
       设备回空 ACK，但发包后没观察到可见画面，可能只是 App 侧列表态
-- [x] `0x8C/0x8D/0xB1` 自定义槽 → **MiniToo 不支持**：START 全部静默（含 BD 2B 同步后），
-      App 的 22 个功能入口里也没有自定义表盘。代码已留在 core（`CustomFaceFile`），
-      供支持的机型使用
 - [ ] `BD 11/12/14/16/17`（按键图、按键功能、用户自定义时间、索引）
-- [ ] `0xB1 SPP_SET_USER_GIF`（`p027c4/h.java` PixelBean 编码）
-- 验证方式：协议 + 肉眼；与已掌握的 `0x8B` 组合成完整表盘编辑器
-- 风险：**中高**——设备无任何回读可校验，盲写无法确认结果；需先找到可验证的写入路径或接受纯肉眼验证
+- 验证方式：协议 + 肉眼；显示效果仍需用户确认
 
 ---
 

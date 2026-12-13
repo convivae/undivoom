@@ -67,6 +67,28 @@ pub fn parse_clock_id(data: &[u8]) -> Result<u32> {
     Ok(u32::from_le_bytes([data[1], data[2], data[3], data[4]]))
 }
 
+/// Parse a `BD 30` device file request into the requested server file id.
+///
+/// `data` is the ACK data after `04 BD 55`, beginning with sub-command `0x30`:
+/// `30 idLength:u8 fileId[idLength]`.
+///
+/// # Errors
+/// Returns [`Error::Malformed`] for the wrong sub-command or a truncated id.
+pub fn parse_zstd_file_request(data: &[u8]) -> Result<&[u8]> {
+    if data.first() != Some(&Ext::GetZstdDecodeFileInfo.as_u8()) {
+        return Err(Error::Malformed("not a BD 30 file request"));
+    }
+    let len = *data.get(1).ok_or(Error::ShortPayload {
+        expected: 2,
+        actual: data.len(),
+    })? as usize;
+    let id = data.get(2..2 + len).ok_or(Error::ShortPayload {
+        expected: 2 + len,
+        actual: data.len(),
+    })?;
+    Ok(id)
+}
+
 /// Clock ids captured from a working device.
 ///
 /// The device will not honour [`select_clock_json`] unless it has been told about

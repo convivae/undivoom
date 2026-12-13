@@ -57,8 +57,9 @@ Tools/SetTimer           Voice/SendText
 白名单里其余 `Tools/Get*`、`Channel/GetOnOffScreen`、`Channel/GetAmbientLight`、
 `Channel/GetRGBInfo` 等静默无应答，补 `DeviceId` 字段也一样。
 
-白名单之外，温馨留言还会实际发送 `Voice/Upload`，设备回 `BD 29` 要求传文件，
-传输后回 `Voice/Marked` JSON（见 `protocol-spec.md` §3.7）。
+白名单之外还有两条实际发送路径：温馨留言发送 `Voice/Upload`，设备回 `BD 29`
+要求传文件，传输后回 `Voice/Marked`；自定义动画发送 `Channel/SetCustom`，设备回
+`BD 30` 要求传 Zstd 文件（见 `protocol-spec.md` §3.5 / §3.7）。
 
 **推论**：
 

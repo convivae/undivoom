@@ -47,6 +47,19 @@ PhotoIndex, PhotoTotalCnt, PhotoTitle, PreviewFileName, SendTime, TakingTime
 
 ---
 
+## 1.1 自定义动画 `Channel/SetCustom`（设备）
+
+```text
+Command, ClockId, CustomId, CustomPageIndex, FileId, AuthorId, GalleryId,
+DeviceId, DevicePassword, Language, LcdIndependence, LcdContext, PageIndex,
+ParentClockId, ParentItemId, Token, UserId
+```
+
+实测 `ClockId=984` 对应「自定义动画1」。设备回 `BD 30 <FileId>` 后，App 下载
+服务器文件、重新编码为 Zstd 显示文件，再用 `0xBE` 传回（见 protocol-spec §3.5）。
+
+---
+
 ## 2. 炫音工厂 `Mixer/*`（声音，源码）
 
 | 命令 | 字段 |

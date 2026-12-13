@@ -35,6 +35,15 @@
 `LcdImageArray`(5)、`LocationCityId`、`LocationMode`、`MirrorFlag`、`ShowGrid1632`、
 `SoundEffectMode`、`TimeZoneMode`/`TimeZoneName`/`TimeZoneValue`、`WhiteBalanceR/G/B`、`Wind`。
 
+## 1.1 表盘 → 我的表盘 → 自定义动画
+
+| UI 项 | 协议 | 状态 |
+| --- | --- | --- |
+| 自定义动画1（`ClockId=984`） | `Channel/SetCustom` → `BD 30 <FileId>` → 下载/重新编码 → `0xBE` Zstd 文件 | ✅（App 实抓；未独立重放） |
+| 自定义动画2/3 | 同一路径，槽位待逐项确认 | 📦 |
+
+legacy `0x8C/0x8D/0xB1` 在 MiniToo 上静默，但不代表自定义动画功能不存在。
+
 ## 2. 更多 / 设备功能 → 全部入口
 
 状态含义：**✅ 实测**（发送 + 应答 + 画面/效果确认）· **📦 结构**（载荷字段已从源码提取，

@@ -289,6 +289,32 @@ impl<T: Transport> Session<T> {
         Ok(self.pump_chunks(file.chunk_frames(), 10.0, timeout))
     }
 
+    /// Send a JSON command that makes the device request a Zstandard file.
+    ///
+    /// MiniToo custom animations use `Channel/SetCustom` here. The device
+    /// answers `BD 30 <idLen:u8> <fileId>`; the caller must download that file,
+    /// convert it to a [`crate::display::DisplayFile`], and pass the bytes plus
+    /// the returned id to [`send_server_file`](Self::send_server_file).
+    ///
+    /// # Errors
+    /// Returns [`Error::Timeout`] if the device does not ask for the file, or
+    /// [`Error::Malformed`]/[`Error::ShortPayload`] for a bad `BD 30` request.
+    pub fn request_zstd_file(
+        &mut self,
+        command: &serde_json::Value,
+        timeout: Duration,
+    ) -> Result<Vec<u8>> {
+        self.send_json(command)?;
+        let frame = self.wait_for(timeout, |frame| {
+            frame.as_ack().is_some_and(|ack| {
+                ack.acked_cmd == Command::Ext.as_u8()
+                    && ack.data.first() == Some(&crate::command::Ext::GetZstdDecodeFileInfo.as_u8())
+            })
+        })?;
+        let ack = frame.as_ack().expect("predicate guarantees an ACK");
+        Ok(device::parse_zstd_file_request(&ack.data)?.to_vec())
+    }
+
     /// Send a file requested by the device (`0xBE`).
     ///
     /// The device first asks for it with `BD 29 <idLen:u8> <attachmentId>`.

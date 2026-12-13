@@ -61,6 +61,8 @@ pub enum Command {
     ///
     /// Carries the same encoded blob as [`Command::Display`], but the start
     /// frame names a persistent `slot` and the transfer ends with `0x02`.
+    /// This is a legacy path; MiniToo's App uses `Channel/SetCustom` + `BD 30`
+    /// + [`Command::ServerFile`] instead.
     CustomFace = 0x8C,
     /// `0x8F` — album photo (`SPP_LOCAL_PICTURE`).
     AlbumPhoto = 0x8F,
@@ -109,6 +111,9 @@ pub enum Ext {
     GetNormalFileInfo = 0x29,
     /// `0x2F` — screen on/off/query.
     ScreenCtrl = 0x2F,
+    /// `0x30` — device requests a Zstandard display file by server id
+    /// (`BD 30 <idLen:u8> <fileId>`), used by custom animations.
+    GetZstdDecodeFileInfo = 0x30,
     /// `0x31` — pre-start a display transfer.
     SendGifStart = 0x31,
     /// `0x34` — set volume (extern variant).

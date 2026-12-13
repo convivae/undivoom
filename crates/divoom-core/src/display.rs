@@ -294,7 +294,11 @@ fn chunk_frames(cmd: Command, bytes: &[u8]) -> Vec<Frame> {
         .collect()
 }
 
-/// A custom clock-face write for `0x8C`.
+/// A legacy custom clock-face write for `0x8C`.
+///
+/// MiniToo's App does not use this path; it sends `Channel/SetCustom`, waits for
+/// `BD 30`, then transfers the encoded file with `0xBE`. See
+/// [`crate::session::Session::request_zstd_file`].
 ///
 /// The payload is exactly a [`DisplayFile`] blob; what changes is the envelope:
 /// the start frame carries a persistent `slot`, and an explicit end frame
