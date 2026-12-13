@@ -236,21 +236,95 @@ pub fn render_test_pages(out_dir: &str) {
     }
 }
 
-/// Run the monitor until SIGINT/SIGTERM, then restore the clock face.
-pub fn run(
+const RECONNECT_INITIAL: Duration = Duration::from_secs(2);
+const RECONNECT_MAX: Duration = Duration::from_secs(30);
+
+/// Sleep without delaying Ctrl-C for more than 100 ms.
+fn sleep_interruptible(duration: Duration) -> bool {
+    let deadline = Instant::now() + duration;
+    while Instant::now() < deadline {
+        if STOP.load(Ordering::SeqCst) {
+            return false;
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        std::thread::sleep(remaining.min(Duration::from_millis(100)));
+    }
+    !STOP.load(Ordering::SeqCst)
+}
+
+fn stop_tools(session: &mut Session<BridgeTransport>, timeout: Duration) {
+    for tool in Tool::ALL {
+        let _ = session.request(&tool.stop_frame(), timeout);
+    }
+}
+
+/// Connect with exponential backoff until success or Ctrl-C.
+fn connect_with_retry(
+    bridge: &std::path::Path,
+    target: &str,
+) -> divoom_core::Result<Option<Session<BridgeTransport>>> {
+    let mut backoff = RECONNECT_INITIAL;
+    loop {
+        if STOP.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
+        match BridgeTransport::connect(bridge, target, Some(1)) {
+            Ok(transport) => {
+                println!(
+                    "connected: {} ({})",
+                    transport.info().name,
+                    transport.info().address
+                );
+                return Ok(Some(Session::new(transport)));
+            }
+            Err(e) => {
+                eprintln!("connect failed: {e}; retrying in {}s", backoff.as_secs());
+                if !sleep_interruptible(backoff) {
+                    return Ok(None);
+                }
+                backoff = (backoff * 2).min(RECONNECT_MAX);
+            }
+        }
+    }
+}
+
+/// Stop anything that could own the panel and return to a known clock face.
+fn resync_after_reconnect(
     session: &mut Session<BridgeTransport>,
+    timeout: Duration,
+) -> divoom_core::Result<()> {
+    stop_tools(session, timeout);
+    session.recover_clock(
+        device::DEFAULT_CLOCK_ID,
+        true,
+        &device::KNOWN_CLOCK_IDS,
+        timeout,
+    )
+}
+
+/// Run the monitor until SIGINT/SIGTERM, reconnecting after link failures.
+///
+/// The metric samplers keep running while Bluetooth is down. On reconnect the
+/// client stops tools and restores the clock before resuming display pushes.
+/// The user's volume is deliberately left unchanged.
+pub fn run(
+    bridge: &std::path::Path,
+    target: &str,
     reply_timeout: Duration,
 ) -> divoom_core::Result<()> {
-    // Safety: stop any tool that could own the display or make noise.
-    println!("stopping tools...");
-    for tool in Tool::ALL {
-        let _ = session.request(&tool.stop_frame(), reply_timeout);
-    }
-
     unsafe {
         libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
         libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
     }
+
+    let Some(mut session) = connect_with_retry(bridge, target)? else {
+        return Ok(());
+    };
+
+    // Safety: stop any tool that could own the display or make noise. Do not
+    // change the user's volume; the monitor only needs the tool slots stopped.
+    println!("stopping tools...");
+    stop_tools(&mut session, reply_timeout);
 
     let panel = Panel::MINITOO;
     let compressor = ZstdCompressor::with_level(3);
@@ -258,10 +332,14 @@ pub fn run(
     let _ = sampler.sample(); // prime CPU/network deltas
     let remote = RemoteSampler::start(Duration::from_secs(5));
 
-    println!("monitor: pages rotate every 8s, offline sources are dropped. Ctrl-C to stop.\n");
+    println!(
+        "monitor: pages rotate every 8s, offline sources are dropped. \
+         Auto-reconnect is on; Ctrl-C to stop.\n"
+    );
     let start = Instant::now();
     let mut frames: u64 = 0;
     let mut skipped: u64 = 0;
+    let mut reconnects: u64 = 0;
     let mut last_sent: Option<Vec<u8>> = None;
 
     while !STOP.load(Ordering::SeqCst) {
@@ -293,9 +371,7 @@ pub fn run(
 
         let raw = fb.into_bytes();
         // The device holds the last frame (it does not revert to the clock),
-        // so an identical frame is pure re-transmission: skip it. Note that a
-        // HH:MM:SS clock in the header defeats this by changing every second;
-        // that is a deliberate trade-off, not an oversight.
+        // so an identical frame is pure re-transmission: skip it.
         if last_sent.as_deref() == Some(raw.as_slice()) {
             skipped += 1;
             eprintln!(
@@ -326,8 +402,32 @@ pub fn run(
                 );
             }
             Err(e) => {
-                eprintln!("\nsend failed: {e}; stopping");
-                break;
+                eprintln!("\nsend failed: {e}; reconnecting");
+                session.close();
+                last_sent = None;
+
+                let Some(mut fresh) = connect_with_retry(bridge, target)? else {
+                    return Ok(());
+                };
+                // A reconnect is not complete until tools are stopped and the
+                // clock is known-good. If this fails, keep retrying the link.
+                loop {
+                    match resync_after_reconnect(&mut fresh, reply_timeout) {
+                        Ok(()) => break,
+                        Err(sync_error) => {
+                            eprintln!("resync failed: {sync_error}; reconnecting");
+                            fresh.close();
+                            let Some(next) = connect_with_retry(bridge, target)? else {
+                                return Ok(());
+                            };
+                            fresh = next;
+                        }
+                    }
+                }
+                session = fresh;
+                reconnects += 1;
+                eprintln!("reconnected ({} total); resuming monitor", reconnects);
+                continue;
             }
         }
 
@@ -340,9 +440,7 @@ pub fn run(
     // Restore: stop tools first (a stopped tool can still own the display),
     // then hot-pause and reselect the clock.
     println!("\nrestoring the clock face...");
-    for tool in Tool::ALL {
-        let _ = session.request(&tool.stop_frame(), reply_timeout);
-    }
+    stop_tools(&mut session, reply_timeout);
     let _ = session.recover_clock(
         device::DEFAULT_CLOCK_ID,
         true,
@@ -350,8 +448,8 @@ pub fn run(
         reply_timeout,
     );
     println!(
-        "monitor stopped: {} pushed, {} skipped (unchanged)",
-        frames, skipped
+        "monitor stopped: {} pushed, {} skipped (unchanged), {} reconnects",
+        frames, skipped, reconnects
     );
     Ok(())
 }

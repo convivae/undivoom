@@ -183,6 +183,9 @@ impl Transport for BridgeTransport {
     }
 
     fn recv(&mut self, timeout: Duration) -> Result<Vec<u8>> {
+        if self.closed {
+            return Err(Error::Transport("bridge is closed".into()));
+        }
         match self.rx.recv_timeout(timeout) {
             Ok(bytes) => Ok(bytes),
             // An empty chunk means "nothing yet". The session loop treats that
@@ -191,7 +194,7 @@ impl Transport for BridgeTransport {
             Err(RecvTimeoutError::Timeout) => Ok(Vec::new()),
             Err(RecvTimeoutError::Disconnected) => {
                 self.closed = true;
-                Ok(Vec::new())
+                Err(Error::Transport("bridge disconnected".into()))
             }
         }
     }

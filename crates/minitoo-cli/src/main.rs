@@ -61,6 +61,13 @@ fn main() {
     };
 
     println!("connecting to {target} via {}", bridge.display());
+    if command == "monitor" {
+        if let Err(e) = monitor::run(&bridge, &target, REPLY_TIMEOUT) {
+            eprintln!("failed: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let transport = match BridgeTransport::connect(&bridge, &target, Some(1)) {
         Ok(transport) => transport,
         Err(e) => {
@@ -85,7 +92,6 @@ fn main() {
         "stop-tools" => stop_tools(&mut session),
         "mixer" => toggle_display(&mut session, "mixer", args.get(1).map(String::as_str)),
         "games" => toggle_display(&mut session, "game list", args.get(1).map(String::as_str)),
-        "monitor" => monitor::run(&mut session, REPLY_TIMEOUT),
         "custom-face" => custom_face(&mut session, &args[1..]),
         "raw" => raw(&mut session, &args[1..]),
         other => {
@@ -115,7 +121,7 @@ commands:
   mixer on|off    switch the sound-reactive mixer display (0x6A, not acknowledged)
   games on|off    enter/leave the game list (0xA0, acknowledged with empty data)
   monitor         push hardware stats to the panel (Mac/Wuying/Phone pages)
-                  Ctrl-C stops and restores the clock face
+                  auto-reconnects; Ctrl-C stops and restores the clock face
   custom-face N   write a test pattern into custom slot N (0x8C) and show it
   raw CMD [PAYLOAD]
                   send one raw frame, hex without 0x (e.g. `raw 6a 000001`)
