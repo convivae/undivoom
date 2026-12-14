@@ -192,6 +192,11 @@ DEV→APP  ACK BD 55 13 01 05 00   (pacing/type hint)
 - 回传字节与 `0x8B` 的 Zstandard 显示文件同构：
   `25 | frameCount | speed:u16BE | rows | cols | zstdLen:u32BE | zstd`。
   本次抓到 670 字节、3 块。
+- **槽位是 64×64，不是 160×128**。抓到的文件头为 `25 04 0224 04 04 00000294`：
+  4 帧、548 ms、`rowCnt=4`、`colCnt=4`；解压后 49,152 字节 = 4 × 64 × 64 × 3。
+  用 `Panel::new(64,64)` 构造即可（见 `device::CUSTOM_ANIMATION_PANEL`）。
+- 设备只是把 `FileId` **原样回显**在 `BD 30` 里，不会去校验它是否存在于服务器。
+  所以客户端可以发一个自造的 `FileId`，再回传**自己的**字节，完全绕开 Divoom 云。
 - 自定义动画1对应 `ClockId=984`；保存后设备直接更新该槽，不需要再发
   `Channel/SetClockSelectId`（本次之前已选中 984）。
 - `CustomId` 是服务器返回的动态标识，不要硬编码；`FileId` 同样由服务器分配。

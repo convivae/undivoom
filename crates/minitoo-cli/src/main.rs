@@ -93,6 +93,7 @@ fn main() {
         "mixer" => toggle_display(&mut session, "mixer", args.get(1).map(String::as_str)),
         "games" => toggle_display(&mut session, "game list", args.get(1).map(String::as_str)),
         "custom-face" => custom_face(&mut session, &args[1..]),
+        "custom-animation" => custom_animation(&mut session, &args[1..]),
         "raw" => raw(&mut session, &args[1..]),
         other => {
             eprintln!("unknown command {other:?}\n\n{HELP}");
@@ -122,7 +123,11 @@ commands:
   games on|off    enter/leave the game list (0xA0, acknowledged with empty data)
   monitor         push hardware stats to the panel (Mac/Wuying/Phone pages)
                   auto-reconnects; Ctrl-C stops and restores the clock face
-  custom-face N   write a test pattern into custom slot N (0x8C) and show it
+  custom-face N   write a test pattern into legacy custom slot N (0x8C)
+  custom-animation [CLOCK_ID] [FILE_ID]
+                  write our own 64x64 animation into a custom-animation slot
+                  without Divoom's server: Channel/SetCustom -> BD 30 -> 0xBE
+                  (default CLOCK_ID 984 = custom animation 1)
   raw CMD [PAYLOAD]
                   send one raw frame, hex without 0x (e.g. `raw 6a 000001`)
 
@@ -224,6 +229,79 @@ fn toggle_display(
 ///
 /// Uses 0x8C (modern custom-slot write) with the same blob format as 0x8B,
 /// then `BD 17 <slot>` to make the device show that slot.
+/// Write our own animation into a custom-animation slot, without Divoom's server.
+///
+/// Captured App path: `Channel/SetCustom` -> `BD 30 <FileId>` -> the App downloads
+/// that file and sends it back with `0xBE`. The device only needs *some* bytes in
+/// its 64x64 display-file format, so the download can be skipped entirely.
+fn custom_animation(
+    session: &mut Session<BridgeTransport>,
+    args: &[String],
+) -> divoom_core::Result<()> {
+    use divoom_core::display::{DisplayFile, ServerFile, ZstdCompressor};
+    use divoom_core::panel::Panel;
+    use divoom_core::render::{Color, Framebuffer};
+
+    let clock_id: u32 = args
+        .first()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(device::CUSTOM_ANIMATION_SLOT_1);
+    let file_id = args
+        .get(1)
+        .cloned()
+        .unwrap_or_else(|| "minitoo-local-animation".to_string());
+
+    let (width, height) = device::CUSTOM_ANIMATION_PANEL;
+    let panel = Panel::new(width, height)?;
+
+    // Four frames: a block sweeping diagonally over a tinted background, so a
+    // moving animation is obvious to the eye and a still image is not.
+    let mut frames = Vec::new();
+    for index in 0..4u32 {
+        let mut fb = Framebuffer::new(panel);
+        fb.fill(Color(10, 10, 40));
+        let x = 4 + index as i32 * 14;
+        let y = 44 - index as i32 * 12;
+        fb.fill_rect(x, y, 16, 16, Color::GREEN);
+        fb.fill_rect(0, 0, width as i32, 2, Color(40, 90, 160));
+        fb.draw_text(4, 6, &format!("LOCAL {}/4", index + 1), Color::WHITE);
+        frames.push(fb.into_bytes());
+    }
+    let refs: Vec<&[u8]> = frames.iter().map(Vec::as_slice).collect();
+    let display = DisplayFile::build(&refs, 400, panel, &ZstdCompressor::with_level(3))?;
+    println!(
+        "built {}x{} animation: {} frames, {} bytes",
+        width,
+        height,
+        frames.len(),
+        display.as_bytes().len()
+    );
+
+    let request = device::set_custom_json(clock_id, 1, &file_id, 0);
+    println!("-> Channel/SetCustom ClockId={clock_id} FileId={file_id}");
+    let requested = session.request_zstd_file(&request, Duration::from_secs(5))?;
+    println!(
+        "device asked for {:?}; sending our own bytes instead of downloading",
+        String::from_utf8_lossy(&requested)
+    );
+
+    let report = session.send_server_file(
+        &ServerFile::new(display.as_bytes().to_vec(), requested),
+        Duration::from_secs(10),
+    )?;
+    println!(
+        "sent: {} chunks, {} writes, {} retransmits",
+        report.chunks,
+        report.writes,
+        report.retransmits.len()
+    );
+
+    println!("selecting clock {clock_id}...");
+    session.send_json(&device::select_clock_json(clock_id))?;
+    println!("done; the visible result needs a human to confirm");
+    Ok(())
+}
+
 fn custom_face(session: &mut Session<BridgeTransport>, args: &[String]) -> divoom_core::Result<()> {
     use divoom_core::display::{CustomFaceFile, DisplayFile, ZstdCompressor};
     use divoom_core::panel::Panel;

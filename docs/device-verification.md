@@ -1482,3 +1482,51 @@ monitor stopped: 21 pushed, 9 skipped (unchanged), 1 reconnects
 2. **重连首轮超时太长**：`connect_with_retry` 最初用「退避值是否等于初始值」判断是不是首次连接，
    导致**重连的第一轮**也吃 20 秒 `READY` 预算，Ctrl-C 要等 10 秒才退出。
    改为显式传入首轮预算：启动 20 秒，重连 6 秒。
+
+## 实验 30：不依赖 Divoom 云，往自定义动画槽写自己的动画
+
+实验 28 证明设备只是把 `FileId` 原样回显。这带来一个推论：**客户端不需要真的去
+Divoom 服务器下载那个文件**，只要回传自己构造的字节即可。本次验证这个推论。
+
+### 抓包给出的尺寸事实
+
+App 传回的 670 字节文件头是 `25 04 0224 04 04 00000294`：
+
+| 字段 | 值 | 含义 |
+| --- | --- | --- |
+| format | `25` | Zstandard 显示文件 |
+| frames | `04` | 4 帧 |
+| speed | `0224` | 548 ms |
+| rowCnt / colCnt | `04` / `04` | **64×64** |
+| zstdLen | `294` | 660 字节 |
+
+解压后 49,152 字节 = 4 × 64 × 64 × 3，确认自定义动画槽是 **64×64**，不是面板的 160×128。
+
+### 独立写入
+
+```bash
+./target/debug/minitoo custom-animation
+```
+
+流程：`Channel/SetCustom {ClockId:984, FileId:"minitoo-local-animation"}`
+→ 设备回 `BD 30`（回显同一个 id）→ 直接发我们生成的 586 字节 64×64 四帧动画
+（绿色方块对角线移动 + `LOCAL n/4` 文字）→ 选表盘 984。
+
+实际输出：
+
+```text
+built 64x64 animation: 4 frames, 586 bytes
+-> Channel/SetCustom ClockId=984 FileId=minitoo-local-animation
+device asked for "minitoo-local-animation"; sending our own bytes instead of downloading
+sent: 3 chunks, 3 writes, 0 retransmits
+selecting clock 984...
+```
+
+### 分层结论
+
+- **App 发送** ✅ 我们的客户端发了 `Channel/SetCustom`
+- **设备应答** ✅ `BD 30` 回显 id，`0xBE` START ACK 正常
+- **协议完成** ✅ 3 块无重传，随后 `Channel/SetClockSelectId` 发出
+- **肉眼可见** ⏳ 待用户确认
+
+注意：这次覆盖了槽位 1 里原来那张社区作品（*Bunny with scarf*），需要时可在 App 里重新添加。

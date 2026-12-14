@@ -121,7 +121,9 @@
 - [x] MiniToo **支持自定义动画**：`Channel/SetCustom` → `BD 30 <FileId>` → 下载/重新编码 → `0xBE`
 - [x] 自定义动画1 = `ClockId 984`；本次传输 670 字节 Zstd 显示文件、3 块
 - [x] core 已实现 `Session::request_zstd_file` + `Session::send_server_file`，mock 覆盖完整流程
-- [ ] 独立客户端复现：需先实现服务器文件上传/下载与 PixelBean → DisplayFile 转换
+- [x] 独立写入已实现（`minitoo custom-animation`）：自造 `FileId` → `BD 30` 回显 →
+      直接发自己的 **64×64** Zstd 动画，绕开 Divoom 云；协议完成（视觉待确认）
+- [ ] 自定义动画槽的画面位置/播放方式需肉眼确认（是否居中、是否与 3 个槽轮播）
 - [ ] 自定义动画2/3 的 ClockId / CustomId 逐项确认
 - [x] legacy `0x8C/0x8D/0xB1` START 在 MiniToo 静默；`CustomFaceFile` 保留给其它机型，
       **不再据此判断 MiniToo 不支持自定义动画**

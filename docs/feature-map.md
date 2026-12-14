@@ -39,7 +39,7 @@
 
 | UI 项 | 协议 | 状态 |
 | --- | --- | --- |
-| 自定义动画1（`ClockId=984`） | `Channel/SetCustom` → `BD 30 <FileId>` → 下载/重新编码 → `0xBE` Zstd 文件 | ✅（App 实抓；未独立重放） |
+| 自定义动画1（`ClockId=984`） | `Channel/SetCustom` → `BD 30 <FileId>` → `0xBE` **64×64** Zstd 文件；可跳过服务器自己发字节 | ✅ 独立写入，画面待肉眼确认 |
 | 自定义动画2/3 | 同一路径，槽位待逐项确认 | 📦 |
 
 legacy `0x8C/0x8D/0xB1` 在 MiniToo 上静默，但不代表自定义动画功能不存在。

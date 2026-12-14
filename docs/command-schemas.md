@@ -58,6 +58,10 @@ ParentClockId, ParentItemId, Token, UserId
 实测 `ClockId=984` 对应「自定义动画1」。设备回 `BD 30 <FileId>` 后，App 下载
 服务器文件、重新编码为 Zstd 显示文件，再用 `0xBE` 传回（见 protocol-spec §3.5）。
 
+槽位尺寸是 **64×64**（`rowCnt=4`/`colCnt=4`，4 帧、548 ms 起步）。
+`FileId` 会被原样回显，所以自造一个 id 也能拿到 `BD 30`，随后直接发送自己的字节
+（`device::set_custom_json`，CLI `minitoo custom-animation`）。
+
 ---
 
 ## 2. 炫音工厂 `Mixer/*`（声音，源码）

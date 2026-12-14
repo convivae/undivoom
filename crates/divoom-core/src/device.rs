@@ -157,6 +157,44 @@ pub fn select_clock_json(clock_id: u32) -> serde_json::Value {
     })
 }
 
+/// Custom-animation slot geometry: **64x64**, not the 160x128 panel.
+///
+/// Captured file from the App: `25 04 0224 04 04 00000294` — 4 frames, 548 ms,
+/// `rowCnt=4`, `colCnt=4`; decompressing gives 49,152 bytes = 4 x 64 x 64 x 3.
+pub const CUSTOM_ANIMATION_PANEL: (u32, u32) = (64, 64);
+
+/// Clock id of custom animation slot 1 (captured from the App).
+pub const CUSTOM_ANIMATION_SLOT_1: u32 = 984;
+
+/// Build `Channel/SetCustom`, which makes the device ask for a file via `BD 30`.
+///
+/// Only the fields the device needs are set: it echoes `FileId` back in the
+/// `BD 30` request, so the id does not have to exist on Divoom's servers when
+/// the caller intends to supply its own bytes.
+#[must_use]
+pub fn set_custom_json(
+    clock_id: u32,
+    custom_id: u32,
+    file_id: &str,
+    page: u32,
+) -> serde_json::Value {
+    serde_json::json!({
+        "Command": "Channel/SetCustom",
+        "ClockId": clock_id,
+        "CustomId": custom_id,
+        "CustomPageIndex": page,
+        "FileId": file_id,
+        "AuthorId": 0,
+        "GalleryId": 0,
+        "Language": "zh-hans",
+        "LcdIndependence": 0,
+        "LcdIndex": 0,
+        "PageIndex": 0,
+        "ParentClockId": 0,
+        "ParentItemId": "",
+    })
+}
+
 /// The steps that return a device to a clock face.
 ///
 /// The minimal recovery is `0x9F` then a clock switch, but the switch only works
@@ -378,6 +416,37 @@ impl Weather {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_animation_geometry_matches_captured_file() {
+        // Captured file header from the App: 25 04 0224 04 04 00000294.
+        // 4 frames at 548 ms, rowCnt/colCnt 4 -> 64x64; decompressed size 49152.
+        assert_eq!(CUSTOM_ANIMATION_PANEL, (64, 64));
+        let (width, height) = CUSTOM_ANIMATION_PANEL;
+        assert_eq!(width * height * 3 * 4, 49_152);
+        let panel = crate::panel::Panel::new(width, height).unwrap();
+        assert_eq!((panel.row_cnt(), panel.col_cnt()), (4, 4));
+        assert_eq!(CUSTOM_ANIMATION_SLOT_1, 984);
+    }
+
+    #[test]
+    fn set_custom_json_carries_the_fields_the_device_echoes() {
+        let json = set_custom_json(CUSTOM_ANIMATION_SLOT_1, 1, "local-id", 0);
+        assert_eq!(json["Command"], "Channel/SetCustom");
+        assert_eq!(json["ClockId"], 984u32);
+        assert_eq!(json["FileId"], "local-id");
+        assert_eq!(json["CustomPageIndex"], 0);
+    }
+
+    #[test]
+    fn zstd_file_request_parses_bd30() {
+        // Captured: BD 55 30 33 <51-char file id>.
+        let mut data = vec![0x30, 0x03];
+        data.extend_from_slice(b"abc");
+        assert_eq!(parse_zstd_file_request(&data).unwrap(), b"abc");
+        assert!(parse_zstd_file_request(&[0x30, 0x05, b'a']).is_err());
+        assert!(parse_zstd_file_request(&[0x29, 0x00]).is_err());
+    }
 
     #[test]
     fn mixer_frame_matches_capture() {
