@@ -1444,3 +1444,41 @@ ACK:   04 be 55 00 01
 - 仅打开编辑页或选择内置示例不会触发文件传输；添加社区作品并保存才触发。
 
 证据：`artifacts/evidence/custom-face/`（Git 忽略，含 Token/DevicePassword 等敏感字段）。
+
+## 实验 29：监控断线自动重连实机验证
+
+目标：确认 `minitoo monitor` 在 SPP 链路被切断后能自己恢复，而不是干净退出。
+
+### 步骤
+
+1. `adb shell svc bluetooth disable` 让出设备，`blueutil --power 1` 让 Mac 持连接。
+2. 启动 `./target/debug/minitoo monitor`，确认三页轮转推帧正常。
+3. `blueutil --power 0` 切断蓝牙，停留 8～70 秒不等，再 `blueutil --power 1`。
+4. 观察日志，最后 `Ctrl-C` 退出并复查音量。
+
+### 结果
+
+```text
+send failed: transport error: write to bridge failed: Broken pipe (os error 32); reconnecting
+connect failed: timed out waiting for bridge READY (6s); retrying in 2s
+connect failed: timed out waiting for bridge READY (6s); retrying in 4s
+connect failed: timed out waiting for bridge READY (6s); retrying in 8s
+connected: Divoom (b1-21-81-3e-da-a2)
+resyncing: stopping tools and restoring the clock face
+reconnected (1 total); resuming monitor
+...
+monitor stopped: 21 pushed, 9 skipped (unchanged), 1 reconnects
+```
+
+- 退避确实按 2 → 4 → 8 秒递增。
+- 蓝牙恢复后约 **13 秒**内重新开始推帧（期间完成停工具 + 恢复表盘）。
+- 断线期间按 `Ctrl-C`，**6.2 秒**内退出，不尝试恢复（无链路可恢复）。
+- 退出后 `minitoo volume` 回读仍为 `0 / 15 (silent)`：监控全程没有改动音量。
+
+### 过程中发现并修掉的两个问题
+
+1. **旧二进制误判**：第一次测试的日志仍是 `... ; stopping`，说明 `target/debug/minitoo`
+   没跟着 `cargo test`/`clippy` 重建。教训：实机验证前先 `cargo build`。
+2. **重连首轮超时太长**：`connect_with_retry` 最初用「退避值是否等于初始值」判断是不是首次连接，
+   导致**重连的第一轮**也吃 20 秒 `READY` 预算，Ctrl-C 要等 10 秒才退出。
+   改为显式传入首轮预算：启动 20 秒，重连 6 秒。

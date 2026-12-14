@@ -47,11 +47,25 @@ pub struct BridgeTransport {
 }
 
 impl BridgeTransport {
-    /// Launch the bridge and wait for it to report `READY`.
+    /// Launch the bridge and wait up to 20 seconds for `READY`.
     ///
     /// `bridge` is the path to the compiled helper, `target` the Bluetooth
     /// address or device name.
     pub fn connect(bridge: &std::path::Path, target: &str, channel: Option<u8>) -> Result<Self> {
+        Self::connect_with_ready_timeout(bridge, target, channel, Duration::from_secs(20))
+    }
+
+    /// Launch the bridge and wait at most `ready_timeout` for `READY`.
+    ///
+    /// The monitor uses a shorter timeout on reconnect attempts: a 20 second
+    /// wait per attempt makes both recovery and Ctrl-C feel stuck, because the
+    /// wait happens inside `IOBluetooth` and cannot see the stop flag.
+    pub fn connect_with_ready_timeout(
+        bridge: &std::path::Path,
+        target: &str,
+        channel: Option<u8>,
+        ready_timeout: Duration,
+    ) -> Result<Self> {
         let mut command = Command::new(bridge);
         command.arg("--connect").arg(target);
         if let Some(channel) = channel {
@@ -100,7 +114,7 @@ impl BridgeTransport {
             // Dropping `tx` makes `recv` return Disconnected.
         });
 
-        let info = match ready_rx.recv_timeout(Duration::from_secs(20)) {
+        let info = match ready_rx.recv_timeout(ready_timeout) {
             Ok(Some(info)) => info,
             Ok(None) => {
                 let _ = child.kill();
@@ -108,7 +122,10 @@ impl BridgeTransport {
             }
             Err(_) => {
                 let _ = child.kill();
-                return Err(Error::Timeout("bridge READY (20s)".into()));
+                return Err(Error::Timeout(format!(
+                    "bridge READY ({}s)",
+                    ready_timeout.as_secs()
+                )));
             }
         };
 

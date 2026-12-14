@@ -238,6 +238,12 @@ pub fn render_test_pages(out_dir: &str) {
 
 const RECONNECT_INITIAL: Duration = Duration::from_secs(2);
 const RECONNECT_MAX: Duration = Duration::from_secs(30);
+/// How long a reconnect attempt waits for the RFCOMM channel.
+///
+/// Much shorter than the 20 s first-connect budget: the wait happens inside
+/// IOBluetooth, so a long one both delays recovery and makes Ctrl-C feel stuck
+/// while the link is down.
+const RECONNECT_READY_TIMEOUT: Duration = Duration::from_secs(6);
 
 /// Sleep without delaying Ctrl-C for more than 100 ms.
 fn sleep_interruptible(duration: Duration) -> bool {
@@ -259,16 +265,28 @@ fn stop_tools(session: &mut Session<BridgeTransport>, timeout: Duration) {
 }
 
 /// Connect with exponential backoff until success or Ctrl-C.
+///
+/// `first_timeout` is the budget for the first attempt only. Startup passes the
+/// generous 20 s default; a reconnect passes the short budget so a dead link is
+/// retried quickly and Ctrl-C is not swallowed by one long IOBluetooth wait.
 fn connect_with_retry(
     bridge: &std::path::Path,
     target: &str,
+    first_timeout: Duration,
 ) -> divoom_core::Result<Option<Session<BridgeTransport>>> {
     let mut backoff = RECONNECT_INITIAL;
+    let mut first = true;
     loop {
         if STOP.load(Ordering::SeqCst) {
             return Ok(None);
         }
-        match BridgeTransport::connect(bridge, target, Some(1)) {
+        let ready_timeout = if first {
+            first_timeout
+        } else {
+            RECONNECT_READY_TIMEOUT
+        };
+        first = false;
+        match BridgeTransport::connect_with_ready_timeout(bridge, target, Some(1), ready_timeout) {
             Ok(transport) => {
                 println!(
                     "connected: {} ({})",
@@ -293,6 +311,7 @@ fn resync_after_reconnect(
     session: &mut Session<BridgeTransport>,
     timeout: Duration,
 ) -> divoom_core::Result<()> {
+    eprintln!("resyncing: stopping tools and restoring the clock face");
     stop_tools(session, timeout);
     session.recover_clock(
         device::DEFAULT_CLOCK_ID,
@@ -317,7 +336,7 @@ pub fn run(
         libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
     }
 
-    let Some(mut session) = connect_with_retry(bridge, target)? else {
+    let Some(mut session) = connect_with_retry(bridge, target, Duration::from_secs(20))? else {
         return Ok(());
     };
 
@@ -406,7 +425,8 @@ pub fn run(
                 session.close();
                 last_sent = None;
 
-                let Some(mut fresh) = connect_with_retry(bridge, target)? else {
+                let Some(mut fresh) = connect_with_retry(bridge, target, RECONNECT_READY_TIMEOUT)?
+                else {
                     return Ok(());
                 };
                 // A reconnect is not complete until tools are stopped and the
@@ -417,7 +437,9 @@ pub fn run(
                         Err(sync_error) => {
                             eprintln!("resync failed: {sync_error}; reconnecting");
                             fresh.close();
-                            let Some(next) = connect_with_retry(bridge, target)? else {
+                            let Some(next) =
+                                connect_with_retry(bridge, target, RECONNECT_READY_TIMEOUT)?
+                            else {
                                 return Ok(());
                             };
                             fresh = next;

@@ -115,7 +115,10 @@ core 不含 IO，平台链路在 `crates/minitoo-cli`：
 | 文件 | 作用 |
 | --- | --- |
 | `src/bridge.rs` | `BridgeTransport`：把 `scripts/spp_bridge.swift` 的行式 stdio 包成 `Transport` |
-| `src/main.rs` | `minitoo` CLI：`smoke` / `mute` / `volume` / `lyric-config` / `restore-clock` |
+| `src/main.rs` | `minitoo` CLI：`smoke` / `mute` / `volume` / `lyric-config` / `restore-clock` / `stop-tools` / `mixer` / `games` / `custom-face` / `raw` / `monitor` |
+| `src/sampler.rs` | 本机采样：CPU 增量、Activity Monitor 口径内存、64 位网络计数、IOKit 电池功率 |
+| `src/remote.rs` | 影子云电脑（一次 SSH）与安卓手机（ADB）采样 |
+| `src/monitor.rs` | 三页轮转监控：渲染、推帧、动态页面集、断线重连 |
 
 桥协议（已存在，不是新写的）：
 
@@ -154,6 +157,46 @@ ready: mtu=666 channel=1 name="Divoom" address=b1-21-81-3e-da-a2
 在真实链路上都能跑通，而不只是对着 `MockTransport`。
 
 第 6 步的可见结果仍需人眼确认——core 端拿不到显示状态回读，这一层永远无法自动化。
+
+## 硬件监控（`minitoo monitor`）
+
+三页轮转：本机 / 影子云电脑 / 安卓手机，每页 8 秒，推送间隔 2 秒，表头只显示 `HH:MM`
+（带秒会让「画面未变就跳过」失效）。远端每 5 秒刷新一次；离线数据源对应的页面从轮转里
+移除，恢复后自动加回。渲染走 core 的纯 Rust 5×7 字体，编码留给 `ZstdCompressor`。
+
+**连接由 monitor 自己持有**，因为断线后必须能重建会话：
+
+| 事件 | 行为 |
+| --- | --- |
+| 启动 | 最多等 20 秒拿到 RFCOMM `READY`，然后停掉 8 个工具槽 |
+| 推帧失败 | 关闭会话，`last_sent` 清空（重连后必须重推第一帧） |
+| 重连 | 2s→4s→8s→…→30s 退避，每次尝试最多等 6 秒 `READY` |
+| 重连成功 | 先 resync：停工具 + `0x9F` + 选回表盘；失败就继续重连 |
+| Ctrl-C | 退避睡眠以 100ms 为粒度检查停止标志，最多被一次 `READY` 等待挡住 |
+| 正常退出 | 停工具 + 恢复表盘，打印推帧数/跳过数/重连次数 |
+
+`BridgeTransport::recv` 在读线程结束时返回 `Error::Transport`，而不是继续返回空数据——
+否则断线会退化成一个又一个超时，永远发现不了链路已经没了。
+`connect_with_ready_timeout` 让重连用 6 秒预算：20 秒的等待发生在 `IOBluetooth` 内部，
+期间看不到停止标志，会让恢复和 Ctrl-C 都显得卡住。
+
+**监控不修改用户音量**，只停工具。设备自带喇叭，但监控本身不出声。
+
+### 实机断线验证（2026-12-14）
+
+强制关闭 Mac 蓝牙 8 秒再打开：
+
+```text
+send failed: transport error: write to bridge failed: Broken pipe (os error 32); reconnecting
+connect failed: timed out waiting for bridge READY (6s); retrying in 2s
+connect failed: timed out waiting for bridge READY (6s); retrying in 4s
+connected: Divoom (b1-21-81-3e-da-a2)
+resyncing: stopping tools and restoring the clock face
+reconnected (1 total); resuming monitor
+```
+
+退避递增确认到位（2s → 4s → 8s），蓝牙恢复后约 13 秒内回到推帧状态，
+Ctrl-C 退出仍恢复表盘并打印 `1 reconnects`，事后 `0x09` 回读音量仍是 `00`。
 
 ## 命令
 
