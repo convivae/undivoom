@@ -197,9 +197,39 @@ DEV→APP  ACK BD 55 13 01 05 00   (pacing/type hint)
   用 `Panel::new(64,64)` 构造即可（见 `device::CUSTOM_ANIMATION_PANEL`）。
 - 设备只是把 `FileId` **原样回显**在 `BD 30` 里，不会去校验它是否存在于服务器。
   所以客户端可以发一个自造的 `FileId`，再回传**自己的**字节，完全绕开 Divoom 云。
-- 自定义动画1对应 `ClockId=984`；保存后设备直接更新该槽，不需要再发
-  `Channel/SetClockSelectId`（本次之前已选中 984）。
-- `CustomId` 是服务器返回的动态标识，不要硬编码；`FileId` 同样由服务器分配。
+- 自定义动画1对应 `ClockId=984`。
+
+**要让画面真的动起来，还差三件事**（实验 31 逐条实测）：
+
+1. **`984` 必须先进设备的表盘列表。** 设备连上后会推
+   `Channel/DeviceGetMyClock {StartNum:1,EndNum:100}`，App 回
+   `{"ClockList":[984,1084,1081,…]}` —— 自定义槽在**第一位**。
+   列表里没有 `984` 时，`Channel/SetClockSelectId{ClockId:984}` 被静默忽略，
+   画面停在上一个表盘，看起来像「写了但没生效」。
+2. **必须先发 `Channel/SetCustomGalleryTime`。** 只发 `SetCustom` + `0xBE`
+   不会让槽位轮播，画面停在占位图（绿色气泡 + 三个闪烁白点）。
+   App 在「单个作品显示时长」被改动时发这条：
+
+   ```text
+   APP→DEV  JSON Channel/SetCustomGalleryTime {
+             Command, ClockId:984, CustomId:0, SingleGalleryTime:5,
+             GalleryShowTimeFlag:0, SoundOnOff:0, Language, LcdIndependence:0,
+             LcdIndex:0, PageIndex:0, ParentClockId:0, ParentItemId:"",
+             DeviceId, DevicePassword, Token, UserId
+           }
+   ```
+
+   随后设备按 `SingleGalleryTime` 秒轮播槽内**全部**作品。
+3. **工具占着屏幕时选表盘无效。** 倒计时/秒表等工具运行中，
+   `Channel/SetClockSelectId` 会被忽略且无任何提示；先 `0x72 [type,0,…]` 停掉，
+   或发一条 `Channel/SetBrightness` 把显示拉回时钟。
+
+- `CustomId` 由 Divoom 服务器分配，但**设备不校验它**：实测自造的
+  `CustomId=777001` 同样创建了可播放的作品页。`FileId` 也由服务器分配，但设备只是原样
+  回显，所以自造 id 即可。因此客户端可以用「`FileId` 的稳定哈希」当 `CustomId`
+  （`device::local_custom_id`），重复写入同一页而不是每次新增。
+- 槽位内是**作品列表**，不是单张：实测设备在「社区狗作品 / 社区国旗 / 我们生成的四色动画」
+  之间循环，说明多次 `SetCustom` 会累积成多页。
 
 #### legacy `0x8C` 路径（不是 MiniToo App 的做法）
 

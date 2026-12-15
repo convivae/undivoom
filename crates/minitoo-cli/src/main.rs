@@ -238,7 +238,7 @@ fn custom_animation(
     session: &mut Session<BridgeTransport>,
     args: &[String],
 ) -> divoom_core::Result<()> {
-    use divoom_core::display::{DisplayFile, ServerFile, ZstdCompressor};
+    use divoom_core::display::{DisplayFile, ZstdCompressor};
     use divoom_core::panel::Panel;
     use divoom_core::render::{Color, Framebuffer};
 
@@ -250,21 +250,51 @@ fn custom_animation(
         .get(1)
         .cloned()
         .unwrap_or_else(|| "minitoo-local-animation".to_string());
+    // Optional third argument: send a prebuilt display file instead of generating
+    // one. Used to replay bytes captured from the App verbatim.
+    let prebuilt = args.get(2).map(std::path::PathBuf::from);
 
     let (width, height) = device::CUSTOM_ANIMATION_PANEL;
     let panel = Panel::new(width, height)?;
 
-    // Four frames: a block sweeping diagonally over a tinted background, so a
-    // moving animation is obvious to the eye and a still image is not.
+    if let Some(path) = prebuilt {
+        let bytes = std::fs::read(&path).map_err(|e| {
+            divoom_core::Error::Transport(format!("cannot read {}: {e}", path.display()))
+        })?;
+        println!(
+            "using prebuilt file {} ({} bytes)",
+            path.display(),
+            bytes.len()
+        );
+        return write_custom_animation(session, clock_id, &file_id, bytes);
+    }
+
+    // Four frames, each with a different background colour, a magenta border
+    // and a white block in a different corner. Whatever the device does with a
+    // 64x64 slot (scale, centre, or leave small), all three cues stay visible.
+    const BACKGROUNDS: [Color; 4] = [
+        Color(140, 0, 0),
+        Color(0, 110, 40),
+        Color(0, 40, 150),
+        Color(150, 110, 0),
+    ];
     let mut frames = Vec::new();
     for index in 0..4u32 {
         let mut fb = Framebuffer::new(panel);
-        fb.fill(Color(10, 10, 40));
-        let x = 4 + index as i32 * 14;
-        let y = 44 - index as i32 * 12;
-        fb.fill_rect(x, y, 16, 16, Color::GREEN);
-        fb.fill_rect(0, 0, width as i32, 2, Color(40, 90, 160));
-        fb.draw_text(4, 6, &format!("LOCAL {}/4", index + 1), Color::WHITE);
+        fb.fill(BACKGROUNDS[index as usize]);
+        let (w, h) = (width as i32, height as i32);
+        fb.fill_rect(0, 0, w, 1, Color::MAGENTA);
+        fb.fill_rect(0, h - 1, w, 1, Color::MAGENTA);
+        fb.fill_rect(0, 0, 1, h, Color::MAGENTA);
+        fb.fill_rect(w - 1, 0, 1, h, Color::MAGENTA);
+        let (x, y) = match index {
+            0 => (4, 20),
+            1 => (w - 20, 20),
+            2 => (w - 20, h - 24),
+            _ => (4, h - 24),
+        };
+        fb.fill_rect(x, y, 16, 16, Color::WHITE);
+        fb.draw_text(6, 6, &format!("F{}/4", index + 1), Color::WHITE);
         frames.push(fb.into_bytes());
     }
     let refs: Vec<&[u8]> = frames.iter().map(Vec::as_slice).collect();
@@ -277,7 +307,28 @@ fn custom_animation(
         display.as_bytes().len()
     );
 
-    let request = device::set_custom_json(clock_id, 1, &file_id, 0);
+    write_custom_animation(session, clock_id, &file_id, display.as_bytes().to_vec())
+}
+
+/// Send `bytes` as the custom-animation file the device asked for.
+fn write_custom_animation(
+    session: &mut Session<BridgeTransport>,
+    clock_id: u32,
+    file_id: &str,
+    bytes: Vec<u8>,
+) -> divoom_core::Result<()> {
+    use divoom_core::display::ServerFile;
+
+    // The App sends the CustomId the server assigned when the item was created,
+    // but the device does not validate it: verified on hardware that a fabricated
+    // id creates a new gallery page. Derive a stable id from the file id so that
+    // writing the same animation twice updates one page instead of adding more.
+    let custom_id: u32 = std::env::var("DIVOOM_CUSTOM_ID")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| divoom_core::device::local_custom_id(file_id));
+    println!("CustomId={custom_id}");
+    let request = device::set_custom_json(clock_id, custom_id, file_id, 0);
     println!("-> Channel/SetCustom ClockId={clock_id} FileId={file_id}");
     let requested = session.request_zstd_file(&request, Duration::from_secs(5))?;
     println!(
@@ -285,10 +336,8 @@ fn custom_animation(
         String::from_utf8_lossy(&requested)
     );
 
-    let report = session.send_server_file(
-        &ServerFile::new(display.as_bytes().to_vec(), requested),
-        Duration::from_secs(10),
-    )?;
+    let report =
+        session.send_server_file(&ServerFile::new(bytes, requested), Duration::from_secs(10))?;
     println!(
         "sent: {} chunks, {} writes, {} retransmits",
         report.chunks,
@@ -296,8 +345,25 @@ fn custom_animation(
         report.retransmits.len()
     );
 
-    println!("selecting clock {clock_id}...");
-    session.send_json(&device::select_clock_json(clock_id))?;
+    // The face does not start cycling on its own: the App also sends the gallery
+    // time, and the device must already know `clock_id` (it answers
+    // `Channel/DeviceGetMyClock` on connect with the custom slot prepended).
+    let gallery_seconds: u32 = std::env::var("DIVOOM_GALLERY_SECS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(5);
+    println!("Channel/SetCustomGalleryTime SingleGalleryTime={gallery_seconds}");
+    session.send_json(&device::set_custom_gallery_time_json(
+        clock_id, custom_id, gallery_seconds, 0,
+    ))?;
+
+    println!("registering clock list and selecting clock {clock_id}...");
+    session.recover_clock(
+        clock_id,
+        true,
+        &device::KNOWN_CLOCK_IDS,
+        Duration::from_secs(5),
+    )?;
     println!("done; the visible result needs a human to confirm");
     Ok(())
 }

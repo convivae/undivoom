@@ -39,7 +39,7 @@
 
 | UI 项 | 协议 | 状态 |
 | --- | --- | --- |
-| 自定义动画1（`ClockId=984`） | `Channel/SetCustom` → `BD 30 <FileId>` → `0xBE` **64×64** Zstd 文件；可跳过服务器自己发字节 | ✅ 独立写入，画面待肉眼确认 |
+| 自定义动画1（`ClockId=984`） | `Channel/SetCustom` → `BD 30 <FileId>` → `0xBE` Zstd 文件 → `Channel/SetCustomGalleryTime`；可跳过服务器自己发字节（尺寸自由，16×16 与 64×64 均已实测） | ✅ 实测：自造 `CustomId` 的作品与社区作品一起轮播 |
 | 自定义动画2/3 | 同一路径，槽位待逐项确认 | 📦 |
 
 legacy `0x8C/0x8D/0xB1` 在 MiniToo 上静默，但不代表自定义动画功能不存在。

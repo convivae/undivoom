@@ -58,9 +58,24 @@ ParentClockId, ParentItemId, Token, UserId
 实测 `ClockId=984` 对应「自定义动画1」。设备回 `BD 30 <FileId>` 后，App 下载
 服务器文件、重新编码为 Zstd 显示文件，再用 `0xBE` 传回（见 protocol-spec §3.5）。
 
-槽位尺寸是 **64×64**（`rowCnt=4`/`colCnt=4`，4 帧、548 ms 起步）。
+槽位尺寸由文件头决定，**不是固定 64×64**：App 的狐狸作品是 64×64（`rowCnt=4`/`colCnt=4`），
+国旗作品是 16×16（`rowCnt=1`/`colCnt=1`）。
 `FileId` 会被原样回显，所以自造一个 id 也能拿到 `BD 30`，随后直接发送自己的字节
 （`device::set_custom_json`，CLI `minitoo custom-animation`）。
+
+写完后必须再发下面这条，否则画面上只有占位图，不会轮播：
+
+```text
+Command, ClockId, CustomId, SingleGalleryTime, GalleryShowTimeFlag, SoundOnOff,
+Language, LcdIndependence, LcdIndex, PageIndex, ParentClockId, ParentItemId,
+DeviceId, DevicePassword, Token, UserId
+```
+
+`SingleGalleryTime` 是每个作品的停留秒数（App 可选 播放一次/3/5/10/15/30/60s），
+`GalleryShowTimeFlag` 实测为 `0`。设备按此在槽内**多页作品**之间循环。
+
+判据：`CustomId` 由服务器分配，但**设备不校验**（自造 `777001` 实测可播放）；
+CLI 默认用 `FileId` 的哈希（`device::local_custom_id`），重复写入更新同一页。
 
 ---
 

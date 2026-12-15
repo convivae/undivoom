@@ -1530,3 +1530,64 @@ selecting clock 984...
 - **肉眼可见** ⏳ 待用户确认
 
 注意：这次覆盖了槽位 1 里原来那张社区作品（*Bunny with scarf*），需要时可在 App 里重新添加。
+
+## 实验 31：自定义动画为什么「写了不显示」—— 三个前置条件
+
+实验 30 的字节发送完全成功（3 块、0 重传），但面板仍是「绿色消息图标 + 三个白点闪烁」，
+连用 App 自己加的作品保存后也没变化。本节把根因逐个排除。
+
+### 排查过程
+
+1. **重放 App 亲手抓到的字节**（670 字节 bunny 文件 + 原 `FileId`）→ 画面仍不变。
+   排除「我们的编码有问题」。
+2. **重放 App 亲手抓到的 `CustomId`**（`DIVOOM_CUSTOM_ID=15609852`，抓包里服务器分配的
+   真值）→ 仍不变。排除「`CustomId` 必须服务器分配」。
+3. **点了右上角 ✓**：`logcat` 显示点击后 **0 条 SPP 写入**。✓ 只关页面，不触发设备操作。
+   App 的设备交互全部发生在「添加作品」与「改显示时长」两处。
+4. **点「单个作品显示时长」改成 5s** → 抓到 `Channel/SetCustomGalleryTime` +
+   重发 `Channel/SetClockSelectId`。这是之前完全没发过的命令。
+5. 把 `984` 从 App 抓到的 `Channel/DeviceGetMyClock` 回答里补进我们的
+   `KNOWN_CLOCK_IDS`（App 送的列表是 `[984,1084,1081,…]`，自定义槽在首位），
+   我们的 `clock_list.json` 是加自定义槽之前的旧版本，**根本没有 984**。
+6. 仍然不变 → 发现设备其实停在**倒计时工具**页面：`0x71 03` 回读
+   `[03, 01, 01, 00]` = 1 分 00 秒。工具占屏时 `SetClockSelectId` 被静默忽略。
+   发 `0x72 03000000` 停倒计时（4 字节，`0x72 [type,0]` 两字节不够），
+   再发 `Channel/SetBrightness`，画面立刻回到翻页时钟。
+7. 在正常时钟上重跑完整序列 → **面板开始轮播**。
+
+### 完整可用序列（实测）
+
+```rust
+// 1) 设备必须知道 984
+session.recover_clock(984, true, &device::KNOWN_CLOCK_IDS, timeout)?; // 内部含 BD 2B 00 + 列表
+// 2) 注册作品页并让设备索取文件
+let req = device::set_custom_json(984, custom_id, file_id, 0);
+let asked = session.request_zstd_file(&req, timeout)?;   // BD 30 <FileId>
+// 3) 回传自己的字节
+session.send_server_file(&ServerFile::new(bytes, asked), timeout)?;
+// 4) 打开轮播（缺这一步只有一个占位图）
+session.send_json(&device::set_custom_gallery_time_json(984, custom_id, 5, 0))?;
+// 5) 选中该表盘
+session.send_json(&device::select_clock_json(984))?;
+```
+
+`minitoo custom-animation` 已经按这个顺序执行。
+
+### 实测结果（肉眼确认）
+
+| 写入内容 | 面板表现 |
+| --- | --- |
+| App 的国旗（344 字节，6 帧 16×16，速度 100） | 轮播里出现国旗动画 |
+| App 的狗作品（先前存在槽里） | 与国旗交替出现 |
+| 我们生成的四色 64×64 四帧动画（自造 `CustomId=777001`） | 第三个作品，同样参与轮播 |
+| 同一 `FileId` 再写一次（`CustomId` 走 `local_custom_id` 哈希） | 更新原页，不新增第四页 |
+
+结论：
+
+- **自定义动画槽是作品列表**，多次 `SetCustom` 累积成多页，按 `SingleGalleryTime` 轮播。
+- **尺寸不是固定的 64×64**：App 的国旗作品是 16×16（`rowCnt=1`/`colCnt=1`）。设备按文件头
+  的 `rowCnt`/`colCnt` 解码，客户端可以自由选尺寸。
+- **`CustomId` 不需要服务器分配**，设备不校验；`FileId` 只需能原样回显。
+- **不再需要倒计时/工具停摆**也能正常轮播，但工具运行时会挡住表盘切换。
+
+注意：这次覆盖/新增了槽位里的作品，需要恢复原样时在 App 里重新添加即可。

@@ -93,8 +93,14 @@ pub fn parse_zstd_file_request(data: &[u8]) -> Result<&[u8]> {
 ///
 /// The device will not honour [`select_clock_json`] unless it has been told about
 /// these ids first — see [`register_clock_list_json`].
-pub const KNOWN_CLOCK_IDS: [u32; 14] = [
-    1084, 1081, 1085, 1086, 1082, 992, 862, 866, 900, 995, 1018, 872, 996, 993,
+///
+/// Recaptured from the App on 2026-12-15 after it created a custom-animation
+/// item: the answer to `Channel/DeviceGetMyClock` was
+/// `[984,1084,1081,1085,1086,1082,992,862,866,900,995,1018,872,996,993]`.
+/// `984` only works once the device has been told about it, so leaving it out of
+/// this list makes every custom-animation switch fail silently.
+pub const KNOWN_CLOCK_IDS: [u32; 15] = [
+    984, 1084, 1081, 1085, 1086, 1082, 992, 862, 866, 900, 995, 1018, 872, 996, 993,
 ];
 
 /// The flip clock the user normally keeps on the device.
@@ -186,6 +192,51 @@ pub fn set_custom_json(
         "FileId": file_id,
         "AuthorId": 0,
         "GalleryId": 0,
+        "Language": "zh-hans",
+        "LcdIndependence": 0,
+        "LcdIndex": 0,
+        "PageIndex": 0,
+        "ParentClockId": 0,
+        "ParentItemId": "",
+    })
+}
+
+/// Stable `CustomId` for content the client supplies itself.
+///
+/// Verified on hardware: the device does **not** validate `CustomId` against
+/// Divoom's servers, so a fabricated value creates a working gallery page. Using
+/// a hash of the file id keeps repeated writes on one page instead of appending a
+/// new artwork every time.
+#[must_use]
+pub fn local_custom_id(file_id: &str) -> u32 {
+    let mut hash: u32 = 0x811c_9dc5;
+    for byte in file_id.as_bytes() {
+        hash ^= u32::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    // Keep the top bit clear so the value stays a small positive integer in JSON.
+    (hash & 0x7fff_ffff).max(1)
+}
+
+/// Tells the device how long each artwork of a custom-animation clock stays on screen.
+///
+/// Saving artworks alone leaves the face showing its placeholder graphic: the device
+/// needs this command before it starts cycling the uploaded content. The App sends it
+/// (and a clock switch) whenever the gallery time is set. Measured sample:
+/// `Channel/SetCustomGalleryTime` with `SingleGalleryTime: 5`.
+pub fn set_custom_gallery_time_json(
+    clock_id: u32,
+    custom_id: u32,
+    single_gallery_time: u32,
+    gallery_show_time_flag: u32,
+) -> serde_json::Value {
+    serde_json::json!({
+        "Command": "Channel/SetCustomGalleryTime",
+        "ClockId": clock_id,
+        "CustomId": custom_id,
+        "SingleGalleryTime": single_gallery_time,
+        "GalleryShowTimeFlag": gallery_show_time_flag,
+        "SoundOnOff": 0,
         "Language": "zh-hans",
         "LcdIndependence": 0,
         "LcdIndex": 0,
@@ -439,6 +490,23 @@ mod tests {
     }
 
     #[test]
+    fn local_custom_id_is_stable_and_nonzero() {
+        assert_eq!(local_custom_id("minitoo-local-animation"), 1_730_041_401);
+        assert_ne!(local_custom_id("a"), local_custom_id("b"));
+        assert_ne!(local_custom_id(""), 0);
+    }
+
+    #[test]
+    fn set_custom_gallery_time_json_matches_the_capture() {
+        let json = set_custom_gallery_time_json(CUSTOM_ANIMATION_SLOT_1, 0, 5, 0);
+        assert_eq!(json["Command"], "Channel/SetCustomGalleryTime");
+        assert_eq!(json["ClockId"], 984u32);
+        assert_eq!(json["SingleGalleryTime"], 5u32);
+        assert_eq!(json["GalleryShowTimeFlag"], 0u32);
+        assert_eq!(json["CustomId"], 0u32);
+    }
+
+    #[test]
     fn zstd_file_request_parses_bd30() {
         // Captured: BD 55 30 33 <51-char file id>.
         let mut data = vec![0x30, 0x03];
@@ -536,7 +604,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .len(),
-            14
+            KNOWN_CLOCK_IDS.len()
         );
         assert_eq!(recovery_json(&plan[3]).unwrap()["ClockId"], 996);
     }
@@ -546,8 +614,10 @@ mod tests {
         let json = register_clock_list_json(&KNOWN_CLOCK_IDS);
         assert_eq!(json["Command"], "Channel/DeviceGetMyClock");
         let ids = json["ClockList"].as_array().unwrap();
-        assert_eq!(ids[0], 1084);
-        assert_eq!(ids[13], 993);
+        // 984 goes first: the device only honours a custom-animation switch once
+        // the slot id is part of this list.
+        assert_eq!(ids[0], 984);
+        assert_eq!(ids[14], 993);
     }
 
     #[test]

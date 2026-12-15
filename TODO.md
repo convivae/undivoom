@@ -122,9 +122,15 @@
 - [x] 自定义动画1 = `ClockId 984`；本次传输 670 字节 Zstd 显示文件、3 块
 - [x] core 已实现 `Session::request_zstd_file` + `Session::send_server_file`，mock 覆盖完整流程
 - [x] 独立写入已实现（`minitoo custom-animation`）：自造 `FileId` → `BD 30` 回显 →
-      直接发自己的 **64×64** Zstd 动画，绕开 Divoom 云；协议完成（视觉待确认）
-- [ ] 自定义动画槽的画面位置/播放方式需肉眼确认（是否居中、是否与 3 个槽轮播）
-- [ ] 自定义动画2/3 的 ClockId / CustomId 逐项确认
+      直接发自己的 Zstd 动画，绕开 Divoom 云；**画面已肉眼确认**（实验 31）
+- [x] 槽位是**作品列表**：多次 `SetCustom` 累积成多页，按 `SingleGalleryTime` 轮播
+      （实测「狗 / 国旗 / 我们生成的四色动画」三页循环）
+- [x] 三个前置条件已定位（实验 31）：`984` 必须进 `DeviceGetMyClock` 的 ClockList、
+      必须发 `Channel/SetCustomGalleryTime`、工具（倒计时）占屏时选表盘会被忽略
+- [x] `CustomId` 无需服务器分配（设备不校验；自造 `777001` 实测可播放），
+      默认用 `FileId` 哈希（`device::local_custom_id`）以便重复写入更新同一页
+- [x] 槽位尺寸不是固定 64×64：App 的国旗作品是 16×16（`rowCnt=1`/`colCnt=1`）
+- [ ] 自定义动画2/3 的 ClockId 逐项确认
 - [x] legacy `0x8C/0x8D/0xB1` START 在 MiniToo 静默；`CustomFaceFile` 保留给其它机型，
       **不再据此判断 MiniToo 不支持自定义动画**
 - [x] `0x6A` 独立发包坐实：`[00,00,01]` 换到炫音工厂画面、`[00,00,00]` 自行回到时钟
