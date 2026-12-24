@@ -146,8 +146,8 @@ fn main() {
         }
     };
 
-    session.close();
-    if let Err(e) = result {
+    let shutdown = session.transport_mut().finish();
+    if let Err(e) = result.and(shutdown) {
         eprintln!("failed: {e}");
         std::process::exit(1);
     }
@@ -647,13 +647,6 @@ fn select_clock(
         })?,
         None => device::DEFAULT_CLOCK_ID,
     };
-    // Only stop tools that are actually running (blindly writing 0x72 to an
-    // idle countdown slot opens the 01:00 countdown screen and blocks clock
-    // selection).
-    let stopped = session.stop_active_tools(REPLY_TIMEOUT)?;
-    if !stopped.is_empty() {
-        println!("stopped active tools: {stopped:?}");
-    }
     restore_clock(session, clock_id)
 }
 
@@ -687,8 +680,9 @@ fn lyric_config(session: &mut Session<BridgeTransport>) -> divoom_core::Result<(
 }
 
 fn restore_clock(session: &mut Session<BridgeTransport>, clock_id: u32) -> divoom_core::Result<()> {
+    // Switching clocks should not visit tool pages or rewrite brightness.
     session.recover_clock(clock_id, true, &device::KNOWN_CLOCK_IDS, REPLY_TIMEOUT)?;
-    println!("restore sent: 0x9F + clock list + SetClockSelectId({clock_id})");
+    println!("queued: 0x9F + clock list + SetClockSelectId({clock_id})");
     Ok(())
 }
 

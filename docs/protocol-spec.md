@@ -310,6 +310,8 @@ DEV→APP  JSON Voice/Marked {AttachmentId, Command}
 
 负载为 UTF-8 JSON 字符串（无结束符），封装在 `0x01` 新模式帧中（`bluetooth/r.java:452-462`）。Mac 独立脚本实测确认：**无需携带 `Token`、`UserId`、`DeviceId` 等账户/冗余字段即可生效**。
 
+**macOS 发送注意（实验 33）**：`Channel/SetClockSelectId` 没有显示 ACK。写入 `spp_bridge` 的 stdin 只是排队，不能立即强杀子进程。`QUIT` 排在最后一帧之后，须等桥完成 `writeSync` 并退出；即使写入成功也不能代替肉眼确认。
+
 | 命令 (`Command`) | 关键字段 | 状态 | 说明 |
 | --- | --- | --- | --- |
 | `Channel/SetBrightness` | `Brightness` (`int`) | **Mac 独立脚本实机验证通过** | 极简 `{"Command":"Channel/SetBrightness","Brightness":15}` 即可改硬件亮度，再用 `0x31` 读回确认由 30 → 15 → 35；屏幕明暗变化由用户确认 |

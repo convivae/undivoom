@@ -244,10 +244,8 @@ impl<T: Transport> Session<T> {
     /// Query the four mapped tool slots (`0x71`) and send stop frames (`0x72`)
     /// **only** to tools that are currently active.
     ///
-    /// Prefer this over [`stop_all_tools`](Self::stop_all_tools) before
-    /// switching clock faces: blindly writing `0x72` to an idle countdown slot
-    /// switches MiniToo onto the countdown UI (`01:00`) where
-    /// `Channel/SetClockSelectId` is silently ignored.
+    /// Use only for explicit tool control. Clock selection should not visit
+    /// tool slots: even a stopped tool can occupy the display.
     pub fn stop_active_tools(&mut self, timeout: Duration) -> Result<Vec<Tool>> {
         let mut stopped = Vec::new();
         for tool in [
@@ -460,9 +458,9 @@ impl<T: Transport> Session<T> {
     /// what makes the subsequent clock switch take effect.
     ///
     /// # Errors
-    /// Returns [`Error::Timeout`] if a step is not acknowledged. The clock-list
-    /// and clock-select steps are JSON and have no acknowledgement, so a timeout
-    /// there is reported rather than swallowed.
+    /// Propagates transport and serialization errors. If the device does not
+    /// request its list before the timeout, register it proactively. Neither
+    /// JSON write acknowledges what is visible on the panel.
     pub fn recover_clock(
         &mut self,
         clock_id: u32,
@@ -477,18 +475,13 @@ impl<T: Transport> Session<T> {
                 }
                 device::RecoveryStep::DeviceInfo => {
                     self.send(&device::device_info_frame())?;
-                    // The device answers by pushing requests; answer the clock one.
-                    let asked = self
-                        .wait_for(timeout, |f| {
-                            f.json()
-                                .and_then(|j| {
-                                    j.get("Command").map(|c| c == "Channel/DeviceGetMyClock")
-                                })
-                                .unwrap_or(false)
-                        })
-                        .is_ok();
-                    if asked {
-                        self.send_json(&device::register_clock_list_json(clock_ids))?;
+                    // The next RegisterClockList step is the reply, not a second list.
+                    match self.wait_for(timeout, |f| {
+                        f.json()
+                            .is_some_and(|j| j["Command"] == "Channel/DeviceGetMyClock")
+                    }) {
+                        Ok(_) | Err(Error::Timeout(_)) => {}
+                        Err(e) => return Err(e),
                     }
                 }
                 device::RecoveryStep::RegisterClockList(ref ids) => {
@@ -803,8 +796,11 @@ mod tests {
             .filter_map(|f| serde_json::from_slice::<serde_json::Value>(&f.payload).ok())
             .filter_map(|v| v["Command"].as_str().map(str::to_owned))
             .collect();
-        assert!(commands.contains(&"Channel/DeviceGetMyClock".to_string()));
-        assert!(commands.contains(&"Channel/SetClockSelectId".to_string()));
+        assert_eq!(
+            commands,
+            ["Channel/DeviceGetMyClock", "Channel/SetClockSelectId"]
+        );
+        assert_eq!(frames.len(), 4, "pause, sync, one list, select; no tools");
     }
 
     #[test]

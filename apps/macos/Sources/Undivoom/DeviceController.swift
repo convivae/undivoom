@@ -93,17 +93,12 @@ final class DeviceController: ObservableObject {
             }
 
             switch mode {
-            case .clock:
-                let ok = await runOneShot(args: ["clock", "\(selectedClockId)"], label: "切换表盘 \(selectedClockId)")
-                if ok {
-                    activeMode = .clock
-                    phase = .idle
-                }
-            case .customAnim:
-                let ok = await runOneShot(args: ["clock", "984"], label: "切换到自定义动画 (984)")
-                if ok {
-                    activeMode = .customAnim
-                    phase = .idle
+            case .clock, .customAnim:
+                // These shortcuts have fixed IDs, independent of the preset picker.
+                let id = mode == .clock ? 996 : 984
+                if await runOneShot(args: ["clock", "\(id)"], label: "切换表盘 \(id)") {
+                    selectedClockId = id
+                    activeMode = mode
                 }
             case .mixer:
                 let ok = await runOneShot(args: ["mixer", "on"], label: "开启炫音工厂")

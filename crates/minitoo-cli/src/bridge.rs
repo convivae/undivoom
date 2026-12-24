@@ -19,7 +19,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use divoom_core::transport::Transport;
 use divoom_core::{Error, Result};
@@ -71,12 +71,21 @@ impl BridgeTransport {
         if let Some(channel) = channel {
             command.arg("--channel").arg(channel.to_string());
         }
+        Self::spawn(command, ready_timeout)
+    }
+
+    fn spawn(mut command: Command, ready_timeout: Duration) -> Result<Self> {
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
-            .map_err(|e| Error::Transport(format!("cannot start {}: {e}", bridge.display())))?;
+            .map_err(|e| {
+                Error::Transport(format!(
+                    "cannot start {}: {e}",
+                    command.get_program().to_string_lossy()
+                ))
+            })?;
 
         let stdin = child
             .stdin
@@ -136,6 +145,39 @@ impl BridgeTransport {
             closed: false,
             info,
         })
+    }
+
+    /// QUIT is queued behind TX. Let Swift finish its synchronous RFCOMM writes
+    /// before reaping it; flushing our pipe alone does not flush the radio.
+    pub fn finish(&mut self) -> Result<()> {
+        if self.closed {
+            return Ok(());
+        }
+        self.closed = true;
+        let quit = self
+            .stdin
+            .write_all(b"QUIT\n")
+            .and_then(|()| self.stdin.flush());
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(status)) if status.success() => {
+                    return quit.map_err(|e| Error::Transport(format!("bridge QUIT failed: {e}")));
+                }
+                Ok(Some(status)) => {
+                    return Err(Error::Transport(format!("bridge exited: {status}")))
+                }
+                Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
+                result => {
+                    let _ = self.child.kill();
+                    let _ = self.child.wait();
+                    return Err(match result {
+                        Err(e) => Error::Transport(format!("bridge wait failed: {e}")),
+                        _ => Error::Timeout("bridge shutdown (2s)".into()),
+                    });
+                }
+            }
+        }
     }
 
     /// Connection details reported by the bridge.
@@ -217,19 +259,41 @@ impl Transport for BridgeTransport {
     }
 
     fn close(&mut self) {
-        if self.closed {
-            return;
-        }
-        self.closed = true;
-        let _ = self.stdin.write_all(b"QUIT\n");
-        let _ = self.stdin.flush();
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let _ = self.finish();
     }
 }
 
 impl Drop for BridgeTransport {
     fn drop(&mut self) {
         self.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn close_waits_for_last_clock_write_before_quit() {
+        // Like spp_bridge, consume stdin in order and finish each write before
+        // reading the next line. Clock selection has no device ACK to wait for.
+        let mut command = Command::new("/bin/sh");
+        let select = "013700017b22436f6d6d616e64223a224368616e6e656c2f536574436c6f636b53656c6563744964222c22436c6f636b4964223a3938347da61102";
+        command.env("SELECT", select).arg("-c").arg(
+            r#"
+            echo 'READY mtu=666 channel=1 name=test address=test'
+            read -r tx && [ "$tx" = "TX 0103009fa20002" ] || exit 1
+            sleep 0.05
+            read -r tx && [ "$tx" = "TX $SELECT" ] || exit 2
+            read -r quit && [ "$quit" = QUIT ] || exit 3
+        "#,
+        );
+        let mut bridge = BridgeTransport::spawn(command, Duration::from_secs(2)).unwrap();
+        bridge
+            .send(&divoom_core::device::hot_pause_frame().encode())
+            .unwrap();
+        bridge.send(&decode_hex(select).unwrap()).unwrap();
+        bridge.close();
+        assert!(bridge.child.try_wait().unwrap().unwrap().success());
     }
 }

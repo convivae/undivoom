@@ -257,10 +257,6 @@ fn sleep_interruptible(duration: Duration) -> bool {
     !STOP.load(Ordering::SeqCst)
 }
 
-fn stop_tools(session: &mut Session<BridgeTransport>, timeout: Duration) {
-    let _ = session.stop_active_tools(timeout);
-}
-
 /// Connect with exponential backoff until success or Ctrl-C.
 ///
 /// `first_timeout` is the budget for the first attempt only. Startup passes the
@@ -303,13 +299,12 @@ fn connect_with_retry(
     }
 }
 
-/// Stop anything that could own the panel and return to a known clock face.
-fn resync_after_reconnect(
+/// Restore the default face without opening tool screens.
+fn restore_clock(
     session: &mut Session<BridgeTransport>,
     timeout: Duration,
 ) -> divoom_core::Result<()> {
-    eprintln!("resyncing: stopping tools and restoring the clock face");
-    stop_tools(session, timeout);
+    eprintln!("restoring the clock face...");
     session.recover_clock(
         device::DEFAULT_CLOCK_ID,
         true,
@@ -321,7 +316,7 @@ fn resync_after_reconnect(
 /// Run the monitor until SIGINT/SIGTERM, reconnecting after link failures.
 ///
 /// The metric samplers keep running while Bluetooth is down. On reconnect the
-/// client stops tools and restores the clock before resuming display pushes.
+/// client restores the clock before resuming display pushes.
 /// The user's volume is deliberately left unchanged.
 pub fn run(
     bridge: &std::path::Path,
@@ -336,11 +331,6 @@ pub fn run(
     let Some(mut session) = connect_with_retry(bridge, target, Duration::from_secs(20))? else {
         return Ok(());
     };
-
-    // Safety: stop any tool that could own the display or make noise. Do not
-    // change the user's volume; the monitor only needs the tool slots stopped.
-    println!("stopping tools...");
-    stop_tools(&mut session, reply_timeout);
 
     let panel = Panel::MINITOO;
     let compressor = ZstdCompressor::with_level(3);
@@ -426,10 +416,9 @@ pub fn run(
                 else {
                     return Ok(());
                 };
-                // A reconnect is not complete until tools are stopped and the
-                // clock is known-good. If this fails, keep retrying the link.
+                // Retry the link if the clock recovery sequence fails.
                 loop {
-                    match resync_after_reconnect(&mut fresh, reply_timeout) {
+                    match restore_clock(&mut fresh, reply_timeout) {
                         Ok(()) => break,
                         Err(sync_error) => {
                             eprintln!("resync failed: {sync_error}; reconnecting");
@@ -456,16 +445,8 @@ pub fn run(
         }
     }
 
-    // Restore: stop tools first (a stopped tool can still own the display),
-    // then hot-pause and reselect the clock.
-    println!("\nrestoring the clock face...");
-    stop_tools(&mut session, reply_timeout);
-    let _ = session.recover_clock(
-        device::DEFAULT_CLOCK_ID,
-        true,
-        &device::KNOWN_CLOCK_IDS,
-        reply_timeout,
-    );
+    restore_clock(&mut session, reply_timeout)?;
+    session.transport_mut().finish()?;
     println!(
         "monitor stopped: {} pushed, {} skipped (unchanged), {} reconnects",
         frames, skipped, reconnects
