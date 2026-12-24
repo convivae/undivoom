@@ -44,6 +44,16 @@
 python3 scripts/minitoo.py selftest
 ```
 
+### 0. macOS 菜单栏 App（[`apps/macos/`](apps/macos/README.md)）
+
+```bash
+./apps/macos/build-app.sh
+open apps/macos/dist/Undivoom.app
+```
+
+打包生成的 `Undivoom.app` 已内置 `minitoo` 与 `spp_bridge`（`LSUIElement = true`，仅驻留菜单栏），
+可一键切换表盘 / 硬件监控 / 猫鼠桌宠 / 自定义动画 / 炫音工厂，并控制亮度、亮息屏、硬静音与表盘恢复。
+
 ### 1. Rust CLI（推荐入口：`crates/minitoo-cli`）
 
 ```bash
@@ -100,6 +110,8 @@ python3 scripts/lyric_show.py --lrc song.lrc --speed 500
 ## 目录结构
 
 ```text
+apps/
+  macos/                macOS 原生菜单栏 App（SwiftUI MenuBarExtra + build-app.sh 打包 Undivoom.app）
 crates/
   divoom-core/          无 IO 的 Rust 协议核心库（#![forbid(unsafe_code)]）
   minitoo-cli/          macOS CLI 客户端（复用 scripts/bin/spp_bridge、监控、桌宠）
@@ -137,6 +149,6 @@ GLOSSARY.md             领域术语
 ## 路线
 
 1. 协议覆盖（已完成主体，剩余边缘项与声音类见 [TODO.md](TODO.md)）
-2. **Rust core + CLI（已完成并实机验证）**：`divoom-core`（129 单元 + 7 抓包回放 + 6 鲁棒性 + 4 文档测试，68/68 Python 差分一致）+ `minitoo-cli`（10 单元测试，含 `monitor` / `mascot` / `custom-animation`）
-3. **macOS 原生菜单栏 App**（复用 `divoom-core`，托管监控/桌宠/表盘/亮度）
+2. **Rust core + CLI（已完成并实机验证）**：`divoom-core`（131 单元 + 7 抓包回放 + 6 鲁棒性 + 4 文档测试，68/68 Python 差分一致）+ `minitoo-cli`（10 单元测试，含 `status` / `brightness` / `screen` / `clock` / `monitor` / `mascot` / `custom-animation`）
+3. **macOS 原生菜单栏 App（MVP 已落地：`apps/macos/`）**：SwiftUI `MenuBarExtra` + 自包含 `Undivoom.app` 打包脚本
 4. **Android 原生客户端**（RFCOMM `BluetoothSocket` + 原生 AVRCP 歌词集成）

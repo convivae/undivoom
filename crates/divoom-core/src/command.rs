@@ -31,6 +31,8 @@ pub enum Command {
     GameKeyUp = 0x21,
     /// `0x1F` — power on/off schedule (`SPP_SET_POWER_ON_OFF`).
     PowerSchedule = 0x1F,
+    /// `0x31` — read current panel brightness (`SPP_LIGHT_CURRENT_LEVEL`).
+    GetBrightness = 0x31,
     /// `0x34` — sand paint control.
     SandPaint = 0x34,
     /// `0x45` — set box mode.
@@ -176,6 +178,7 @@ mod tests {
         assert_eq!(Command::Check.as_u8(), 0x04);
         assert_eq!(Command::SetVolume.as_u8(), 0x08);
         assert_eq!(Command::GetVolume.as_u8(), 0x09);
+        assert_eq!(Command::GetBrightness.as_u8(), 0x31);
         assert_eq!(Command::Display.as_u8(), 0x8B);
         assert_eq!(Command::AlbumPhoto.as_u8(), 0x8F);
         assert_eq!(Command::GetTool.as_u8(), 0x71);

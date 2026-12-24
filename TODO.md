@@ -269,4 +269,6 @@
       独立猫/鼠双控制器全屏追逐动画（侧面造型、慢半拍 `? → 转身 → !` 反应、全图乱窜、绝路穿墙、防重叠），
       单测与实机目视确认通过
 - [x] 监控自动重连实机验证（实验 29）：主动切断/恢复蓝牙，确认 2s→4s→8s 退避重连、恢复时钟、约 13 秒内续推且音量不变
-- [ ] 原生客户端（macOS 菜单栏 App / Android 原生客户端）
+- [x] **macOS 菜单栏 App MVP（`apps/macos/`）**：SwiftUI `MenuBarExtra` + 单连接托管状态机 + `./apps/macos/build-app.sh`
+      自包含打包 `Undivoom.app`（内置 `minitoo` + `spp_bridge`）；支持状态回读（`status`）、模式切换、亮度/亮息屏、硬静音、停工具与优雅退出恢复表盘
+- [ ] macOS 菜单栏 App 进阶（开机自启、图片/GIF 拖放上传、系统配置项）与 Android 原生客户端

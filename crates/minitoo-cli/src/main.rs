@@ -21,6 +21,7 @@ mod remote;
 mod sampler;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use bridge::BridgeTransport;
@@ -28,6 +29,12 @@ use divoom_core::device;
 use divoom_core::session::Session;
 use divoom_core::tools::Tool;
 use divoom_core::ScreenState;
+
+static MASCOT_STOP: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn on_mascot_signal(_: i32) {
+    MASCOT_STOP.store(true, Ordering::SeqCst);
+}
 
 const DEFAULT_ADDRESS: &str = "b1-21-81-3e-da-a2";
 const REPLY_TIMEOUT: Duration = Duration::from_secs(4);
@@ -117,8 +124,12 @@ fn main() {
     let mut session = Session::new(transport);
     let result = match command {
         "smoke" => smoke(&mut session),
+        "status" => status_json(&mut session),
         "mute" => mute(&mut session),
         "volume" => volume(&mut session),
+        "brightness" => brightness(&mut session, args.get(1).map(String::as_str)),
+        "screen" => screen(&mut session, args.get(1).map(String::as_str)),
+        "clock" => select_clock(&mut session, args.get(1).map(String::as_str)),
         "lyric-config" => lyric_config(&mut session),
         "restore-clock" => restore_clock(&mut session, device::DEFAULT_CLOCK_ID),
         "stop-tools" => stop_tools(&mut session),
@@ -147,8 +158,13 @@ minitoo — macOS client for Divoom MiniToo (divoom-core over RFCOMM)
 
 commands:
   smoke           hardware self-check: mute + verify, screen query, clock info, restore clock
+  status          query volume, brightness and screen state as one JSON line
   mute            hard mute (0x08 00) and verify via 0x09 read-back
   volume          read the main volume level (0x09)
+  brightness [N]  read brightness (0x31) or set it (0..100 via Channel/SetBrightness)
+  screen on|off|status
+                  turn the panel on/off or query screen power state (BD 2F)
+  clock [ID]      switch to clock face ID (default 996; registers clock list first)
   lyric-config    read Lyric/GetConfig (the device answers this one)
   restore-clock   leave slideshow/lyric mode and show the flip clock
   stop-tools      send 0x72 [tool,0] to every slot and report the acks
@@ -157,7 +173,8 @@ commands:
   monitor         push hardware stats to the panel (Mac/Wuying/Phone pages)
                   auto-reconnects; Ctrl-C stops and restores the clock face
   custom-face N   write a test pattern into legacy custom slot N (0x8C)
-  mascot [secs]   push the animated mascot page (default 8s loop, Ctrl-C restores clock)
+  mascot [secs|forever]
+                  push the animated mascot page (0 or forever runs until Ctrl-C)
   mascot-preview  draw the mascot locally as BMPs (no device)
   custom-animation [CLOCK_ID] [FILE_ID]
                   write our own 64x64 animation into a custom-animation slot
@@ -167,14 +184,35 @@ commands:
                   send one raw frame, hex without 0x (e.g. `raw 6a 000001`)
 
 environment:
-  DIVOOM_ADDRESS  Bluetooth address or name (default: b1-21-81-3e-da-a2)";
+  DIVOOM_ADDRESS  Bluetooth address or name (default: b1-21-81-3e-da-a2)
+  DIVOOM_BRIDGE   explicit path to the compiled spp_bridge binary";
 
-/// Locate the compiled RFCOMM bridge, compiling it if necessary.
+/// Locate the compiled RFCOMM bridge.
 ///
-/// The bridge is part of the research harness, so rather than duplicating the
-/// IOBluetooth code in Rust we reuse the binary that `scripts/minitoo.py` has
-/// already exercised against the hardware.
+/// Checks `DIVOOM_BRIDGE`, then sibling/bundle paths next to the running binary
+/// (so `Undivoom.app` can bundle both binaries self-contained), then the repo's
+/// `scripts/bin/spp_bridge`.
 fn bridge_path() -> Result<PathBuf, String> {
+    if let Ok(explicit) = std::env::var("DIVOOM_BRIDGE") {
+        let p = PathBuf::from(explicit);
+        if p.exists() {
+            return Ok(p);
+        }
+        return Err(format!("DIVOOM_BRIDGE does not exist: {}", p.display()));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            for candidate in [
+                dir.join("spp_bridge"),
+                dir.join("../Resources/spp_bridge"),
+                dir.join("../Resources/bin/spp_bridge"),
+            ] {
+                if candidate.exists() {
+                    return Ok(candidate);
+                }
+            }
+        }
+    }
     let root = project_root()?;
     let compiled = root.join("scripts/bin/spp_bridge");
     if compiled.exists() {
@@ -522,6 +560,100 @@ fn volume(session: &mut Session<BridgeTransport>) -> divoom_core::Result<()> {
     Ok(())
 }
 
+fn query_screen_on(session: &mut Session<BridgeTransport>) -> divoom_core::Result<bool> {
+    let ack = session.request(&device::screen_frame(ScreenState::Query), REPLY_TIMEOUT)?;
+    match ack.data.as_slice() {
+        [0x2F, state] => Ok(*state != 0),
+        other => Err(divoom_core::Error::UnexpectedReply(format!(
+            "screen query returned {other:02x?}"
+        ))),
+    }
+}
+
+fn query_brightness(session: &mut Session<BridgeTransport>) -> divoom_core::Result<u8> {
+    let ack = session.request(&device::read_brightness_frame(), REPLY_TIMEOUT)?;
+    device::parse_brightness(&ack.data)
+}
+
+fn status_json(session: &mut Session<BridgeTransport>) -> divoom_core::Result<()> {
+    let volume = session.volume(REPLY_TIMEOUT)?;
+    let brightness = query_brightness(session)?;
+    let screen_on = query_screen_on(session)?;
+    let payload = serde_json::json!({
+        "volume": volume,
+        "max_volume": device::MAX_VOLUME_LEVEL,
+        "muted": volume == 0,
+        "brightness": brightness,
+        "screen": if screen_on { "on" } else { "off" },
+    });
+    println!("STATUS_JSON {payload}");
+    Ok(())
+}
+
+fn brightness(
+    session: &mut Session<BridgeTransport>,
+    value: Option<&str>,
+) -> divoom_core::Result<()> {
+    match value {
+        None => {
+            let level = query_brightness(session)?;
+            println!("brightness = {level}%");
+            Ok(())
+        }
+        Some(raw) => {
+            let level: u8 = raw.parse().map_err(|_| {
+                divoom_core::Error::UnexpectedReply(format!(
+                    "expected brightness 0..100, got {raw:?}"
+                ))
+            })?;
+            let json = device::set_brightness_json(level)?;
+            session.send_json(&json)?;
+            // Confirm via 0x31 read-back when the firmware answers promptly.
+            let actual = query_brightness(session).unwrap_or(level);
+            println!("brightness = {actual}%");
+            Ok(())
+        }
+    }
+}
+
+fn screen(session: &mut Session<BridgeTransport>, arg: Option<&str>) -> divoom_core::Result<()> {
+    match arg.unwrap_or("status") {
+        "on" => {
+            session.send(&device::screen_frame(ScreenState::On))?;
+            println!("screen = on");
+            Ok(())
+        }
+        "off" => {
+            session.send(&device::screen_frame(ScreenState::Off))?;
+            println!("screen = off");
+            Ok(())
+        }
+        "status" => {
+            let on = query_screen_on(session)?;
+            println!("screen = {}", if on { "on" } else { "off" });
+            Ok(())
+        }
+        other => Err(divoom_core::Error::UnexpectedReply(format!(
+            "expected on|off|status, got {other:?}"
+        ))),
+    }
+}
+
+fn select_clock(
+    session: &mut Session<BridgeTransport>,
+    arg: Option<&str>,
+) -> divoom_core::Result<()> {
+    let clock_id: u32 = match arg {
+        Some(raw) => raw.parse().map_err(|_| {
+            divoom_core::Error::UnexpectedReply(format!("invalid clock id {raw:?}"))
+        })?,
+        None => device::DEFAULT_CLOCK_ID,
+    };
+    // Clear any tool owning the panel before selecting a clock face.
+    let _ = session.stop_all_tools(REPLY_TIMEOUT);
+    restore_clock(session, clock_id)
+}
+
 /// Ask for `Lyric/GetConfig` and return the device's answer.
 ///
 /// This is one of only two JSON queries the MiniToo firmware answers, and the
@@ -651,7 +783,23 @@ fn mascot_run(
     use divoom_core::panel::Panel;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    let total: u64 = seconds.and_then(|s| s.parse().ok()).unwrap_or(16);
+    MASCOT_STOP.store(false, Ordering::SeqCst);
+    unsafe {
+        libc::signal(
+            libc::SIGINT,
+            on_mascot_signal as *const () as libc::sighandler_t,
+        );
+        libc::signal(
+            libc::SIGTERM,
+            on_mascot_signal as *const () as libc::sighandler_t,
+        );
+    }
+
+    let total: Option<u64> = match seconds {
+        Some("forever") | Some("0") => None,
+        Some(s) => Some(s.parse().unwrap_or(16)),
+        None => Some(16),
+    };
     let panel = Panel::MINITOO;
     let compressor = ZstdCompressor::with_level(3);
     let mut sampler = sampler::Sampler::new();
@@ -663,15 +811,23 @@ fn mascot_run(
         .map(|d| d.as_nanos() as u64)
         .unwrap_or(mascot::DEFAULT_SEED);
     let mut world = mascot::World::new(seed);
-    let deadline = std::time::Instant::now() + Duration::from_secs(total);
+    let deadline = total.map(|secs| std::time::Instant::now() + Duration::from_secs(secs));
 
+    let duration_label = match total {
+        Some(secs) => format!("{secs}s total"),
+        None => "continuous (Ctrl-C to stop)".to_string(),
+    };
     println!(
-        "mascot: live 2D chase ({} frames/batch, ~{} ms/frame, {}s total)",
+        "mascot: live 2D chase ({} frames/batch, ~{} ms/frame, {duration_label})",
         mascot::FRAME_COUNT,
         mascot::FRAME_MS,
-        total
     );
-    while std::time::Instant::now() < deadline {
+    while !MASCOT_STOP.load(Ordering::SeqCst) {
+        if let Some(end) = deadline {
+            if std::time::Instant::now() >= end {
+                break;
+            }
+        }
         let m = sampler.sample();
         let snap = mascot::Snapshot {
             hour: hour_now(),
@@ -699,14 +855,24 @@ fn mascot_run(
         );
 
         // Sleep until just before the batch finishes playing on the device
-        // (leaving ~400 ms headroom for the next transfer), capped by deadline.
+        // (leaving ~400 ms headroom for the next transfer), waking every 100ms
+        // so SIGINT/SIGTERM from the menu bar stops promptly.
         let batch_ms = u64::from(mascot::FRAME_COUNT) * u64::from(frame_ms);
-        let wait = Duration::from_millis(batch_ms.saturating_sub(400));
-        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        if remaining.is_zero() {
-            break;
+        let mut wait = Duration::from_millis(batch_ms.saturating_sub(400));
+        if let Some(end) = deadline {
+            let remaining = end.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            wait = wait.min(remaining);
         }
-        std::thread::sleep(wait.min(remaining));
+        let wake_at = std::time::Instant::now() + wait;
+        while !MASCOT_STOP.load(Ordering::SeqCst) && std::time::Instant::now() < wake_at {
+            let step = wake_at
+                .saturating_duration_since(std::time::Instant::now())
+                .min(Duration::from_millis(100));
+            std::thread::sleep(step);
+        }
     }
 
     println!("mascot finished; restoring the clock face");

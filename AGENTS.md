@@ -28,7 +28,8 @@
 - **macOS CLI 客户端（`crates/minitoo-cli`）**：`divoom-core` 的第一个真实消费端，复用 `scripts/bin/spp_bridge`，
   已实机验证 `smoke`、`monitor`（本机/无影/手机三页轮转 + 断线自动重连）、`mascot`（黑客绿 ASCII 猫捉老鼠动态桌宠）、
   `custom-animation`、`mixer`、`games`、`mute`、`restore-clock` 等命令。
-- **下一步**：打磨 macOS 菜单栏 App 框架与 Android 原生客户端。
+- **macOS 菜单栏 App（`apps/macos/`）**：SwiftUI `MenuBarExtra` 原生菜单栏控制器，无需完整 Xcode（Command Line Tools + SwiftPM 编译），`./apps/macos/build-app.sh` 产出内置 `minitoo` + `spp_bridge` 的独立 `Undivoom.app`，内置单连接状态机与退出自动恢复表盘。
+- **下一步**：继续完善 macOS 菜单栏 App（如开机自启、自定义图片/GIF 拖放上传、系统配置页）并启动 Android 原生客户端。
 
 进度和待办看 [TODO.md](TODO.md)，功能覆盖看 [docs/feature-map.md](docs/feature-map.md)，架构见 [docs/rust-core.md](docs/rust-core.md)。
 
@@ -104,6 +105,11 @@ MiniToo **自带喇叭，手机静音对它无效**。任何可能发声的操�
 ## 5. 目录结构
 
 ```text
+apps/
+  macos/                    macOS 原生菜单栏 App（SwiftPM，无需完整 Xcode）
+    Package.swift             SwiftUI MenuBarExtra 工程配置（macOS 13+）
+    build-app.sh              一键打包自包含 dist/Undivoom.app（含 minitoo + spp_bridge）
+    Sources/Undivoom/         UndivoomApp / DeviceController（单连接状态机）/ MenuBarView / BackendLocator / Models
 crates/
   divoom-core/              无 IO 协议核心库（#![forbid(unsafe_code)]）
     src/

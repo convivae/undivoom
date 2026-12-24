@@ -165,6 +165,7 @@ impl<T: Transport> Session<T> {
                 x if x == Command::GetTool.as_u8() => Command::GetTool,
                 x if x == Command::SetVolume.as_u8() => Command::SetVolume,
                 x if x == Command::GetVolume.as_u8() => Command::GetVolume,
+                x if x == Command::GetBrightness.as_u8() => Command::GetBrightness,
                 x if x == Command::Ext.as_u8() => Command::Ext,
                 x if x == Command::HotPause.as_u8() => Command::HotPause,
                 x if x == Command::PowerSchedule.as_u8() => Command::PowerSchedule,
@@ -542,6 +543,17 @@ mod tests {
         mock.push_reply(&ack_frame(0x09, &[0x0f]));
         let mut session = Session::new(mock);
         assert_eq!(session.volume(DEFAULT_TIMEOUT).unwrap(), 15);
+    }
+
+    #[test]
+    fn brightness_read_parses_ack() {
+        let mut mock = MockTransport::new();
+        mock.push_reply(&ack_frame(0x31, &[0x36]));
+        let mut session = Session::new(mock);
+        let ack = session
+            .request(&device::read_brightness_frame(), DEFAULT_TIMEOUT)
+            .unwrap();
+        assert_eq!(device::parse_brightness(&ack.data).unwrap(), 54);
     }
 
     #[test]

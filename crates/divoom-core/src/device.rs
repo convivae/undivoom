@@ -46,6 +46,39 @@ pub fn parse_volume(data: &[u8]) -> Result<u8> {
     })
 }
 
+/// Read the current panel brightness (`0x31`).
+///
+/// Verified on hardware: MiniToo replies `04 31 55 <brightness:u8>`.
+pub fn read_brightness_frame() -> Frame {
+    Frame::command(Command::GetBrightness, Vec::new())
+}
+
+/// Decode a `0x31` reply into a brightness percentage (`0..=100`).
+pub fn parse_brightness(data: &[u8]) -> Result<u8> {
+    data.first().copied().ok_or(Error::ShortPayload {
+        expected: 1,
+        actual: 0,
+    })
+}
+
+/// Build `Channel/SetBrightness` JSON (`0..=100`).
+///
+/// # Errors
+/// Returns [`Error::OutOfRange`] when `brightness > 100`.
+pub fn set_brightness_json(brightness: u8) -> Result<serde_json::Value> {
+    if brightness > 100 {
+        return Err(Error::out_of_range(
+            "brightness",
+            i64::from(brightness),
+            "0..=100",
+        ));
+    }
+    Ok(serde_json::json!({
+        "Command": "Channel/SetBrightness",
+        "Brightness": brightness,
+    }))
+}
+
 /// Control the screen (`BD 2F`).
 pub fn screen_frame(state: ScreenState) -> Frame {
     Frame::command(Command::Ext, vec![Ext::ScreenCtrl.as_u8(), state.as_u8()])
@@ -695,6 +728,22 @@ mod tests {
             .step_by(2)
             .map(|i| u8::from_str_radix(&cleaned[i..i + 2], 16).unwrap())
             .collect()
+    }
+
+    #[test]
+    fn brightness_frames_and_json_match_capture() {
+        // Captured on MiniToo: 0x31 -> ack 04 31 55 23 (35%).
+        let frame = read_brightness_frame();
+        assert_eq!(frame.cmd, Command::GetBrightness.as_u8());
+        assert!(frame.payload.is_empty());
+        assert_eq!(parse_brightness(&[0x23]).unwrap(), 35);
+        assert!(parse_brightness(&[]).is_err());
+
+        // Captured minimal JSON: {"Command":"Channel/SetBrightness","Brightness":15}
+        let json = set_brightness_json(15).unwrap();
+        assert_eq!(json["Command"], "Channel/SetBrightness");
+        assert_eq!(json["Brightness"], 15);
+        assert!(set_brightness_json(101).is_err());
     }
 
     #[test]
