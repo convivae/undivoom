@@ -25,6 +25,7 @@ final class DeviceController: ObservableObject {
     private var liveProcess: Process?
     private var liveMode: DisplayMode?
     private var stopRequested = false
+    private var lastProcessEndedAt: Date = .distantPast
 
     private static let timeFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -87,6 +88,9 @@ final class DeviceController: ObservableObject {
             defer { isBusy = false }
 
             await stopLiveProcessIfNeeded()
+            if activeMode == .mixer && mode != .mixer {
+                _ = await runOneShot(args: ["mixer", "off"], label: "退出炫音工厂")
+            }
 
             switch mode {
             case .clock:
@@ -108,8 +112,10 @@ final class DeviceController: ObservableObject {
                     phase = .idle
                 }
             case .monitor:
+                await waitForRfcommCooldown()
                 startLiveProcess(mode: .monitor, args: ["monitor"])
             case .mascot:
+                await waitForRfcommCooldown()
                 startLiveProcess(mode: .mascot, args: ["mascot", "forever"])
             }
         }
@@ -218,6 +224,7 @@ final class DeviceController: ObservableObject {
             onComplete?(ok)
 
             if let mode = resumeMode {
+                await waitForRfcommCooldown()
                 switch mode {
                 case .monitor:
                     startLiveProcess(mode: .monitor, args: ["monitor"])
@@ -280,6 +287,18 @@ final class DeviceController: ObservableObject {
         liveProcess = nil
         liveMode = nil
         liveDetail = ""
+        lastProcessEndedAt = Date()
+    }
+
+    /// macOS IOBluetooth needs a brief cooldown after an RFCOMM channel closes
+    /// before the next process opens channel 1 cleanly.
+    private func waitForRfcommCooldown() async {
+        let elapsed = Date().timeIntervalSince(lastProcessEndedAt)
+        let cooldown = 0.45
+        if elapsed < cooldown {
+            let ns = UInt64((cooldown - elapsed) * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: ns)
+        }
     }
 
     private func makeProcess(args: [String]) -> Process? {
@@ -369,7 +388,48 @@ final class DeviceController: ObservableObject {
     }
 
     private func runOneShot(args: [String], label: String) async -> Bool {
-        guard let proc = makeProcess(args: args) else { return false }
+        await waitForRfcommCooldown()
+        for attempt in 1...2 {
+            let (code, stdout, stderr) = await runOneShotOnce(args: args, label: label)
+            for raw in stdout.split(whereSeparator: \.isNewline) {
+                let line = String(raw)
+                parseStatusLineIfPresent(line)
+                appendLog(line)
+            }
+            for raw in stderr.split(whereSeparator: \.isNewline) {
+                appendLog(String(raw), isError: true)
+            }
+            lastProcessEndedAt = Date()
+
+            if code == 0 {
+                phase = .idle
+                liveDetail = "\(label) 完成"
+                return true
+            }
+
+            let combined = stdout + "\n" + stderr
+            let transientRfcomm = combined.contains("openRFCOMMChannelSync")
+                || combined.contains("timed out waiting for bridge READY")
+            if attempt == 1 && transientRfcomm {
+                appendLog("蓝牙信道释放中，稍候自动重试…")
+                try? await Task.sleep(nanoseconds: 900_000_000)
+                continue
+            }
+
+            let lastErr = stderr
+                .split(whereSeparator: \.isNewline)
+                .map(String.init)
+                .first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+                ?? "命令失败 (code \(code))"
+            phase = .error(lastErr)
+            liveDetail = lastErr
+            return false
+        }
+        return false
+    }
+
+    private func runOneShotOnce(args: [String], label: String) async -> (Int32, String, String) {
+        guard let proc = makeProcess(args: args) else { return (-1, "", "") }
 
         let outPipe = Pipe()
         let errPipe = Pipe()
@@ -380,7 +440,7 @@ final class DeviceController: ObservableObject {
         liveDetail = label
         appendLog("执行: \(label)")
 
-        let result: (Int32, String, String) = await withCheckedContinuation { continuation in
+        return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 do {
                     try proc.run()
@@ -394,31 +454,6 @@ final class DeviceController: ObservableObject {
                     continuation.resume(returning: (-1, "", error.localizedDescription))
                 }
             }
-        }
-
-        let (code, stdout, stderr) = result
-        for raw in stdout.split(whereSeparator: \.isNewline) {
-            let line = String(raw)
-            parseStatusLineIfPresent(line)
-            appendLog(line)
-        }
-        for raw in stderr.split(whereSeparator: \.isNewline) {
-            appendLog(String(raw), isError: true)
-        }
-
-        if code == 0 {
-            phase = .idle
-            liveDetail = "\(label) 完成"
-            return true
-        } else {
-            let lastErr = stderr
-                .split(whereSeparator: \.isNewline)
-                .map(String.init)
-                .first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-                ?? "命令失败 (code \(code))"
-            phase = .error(lastErr)
-            liveDetail = lastErr
-            return false
         }
     }
 

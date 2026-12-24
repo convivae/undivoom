@@ -78,7 +78,13 @@ def main() -> int:
     # ---- tools (0x71 / 0x72) ----------------------------------------------
     for tool in range(8):
         push_hex(f"tool/query/{tool}", frame(0x71, bytes([tool])))
-        push_hex(f"tool/stop/{tool}", frame(0x72, bytes([tool, 0x00])))
+        if tool == 1:
+            stop_payload = bytes([1, 0, 0, 0, 0, 0])
+        elif tool == 3:
+            stop_payload = bytes([3, 0, 0, 0])
+        else:
+            stop_payload = bytes([tool, 0x00])
+        push_hex(f"tool/stop/{tool}", frame(0x72, stop_payload))
     # CmdManager.u3: [1, on, red:u16LE, blue:u16LE]
     push_hex("tool/scoreboard/7-250", frame(0x72, struct.pack("<BBHH", 1, 0, 7, 250)))
     # CmdManager.s3: [3, on, minutes, seconds]

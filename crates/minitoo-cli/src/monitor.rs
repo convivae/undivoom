@@ -12,7 +12,6 @@ use divoom_core::display::{DisplayFile, ZstdCompressor};
 use divoom_core::panel::Panel;
 use divoom_core::render::{Color, Framebuffer};
 use divoom_core::session::Session;
-use divoom_core::tools::Tool;
 
 use crate::bridge::BridgeTransport;
 use crate::remote::{PhoneMetrics, RemoteMetrics, RemoteSampler, WuyingMetrics};
@@ -259,9 +258,7 @@ fn sleep_interruptible(duration: Duration) -> bool {
 }
 
 fn stop_tools(session: &mut Session<BridgeTransport>, timeout: Duration) {
-    for tool in Tool::ALL {
-        let _ = session.request(&tool.stop_frame(), timeout);
-    }
+    let _ = session.stop_active_tools(timeout);
 }
 
 /// Connect with exponential backoff until success or Ctrl-C.

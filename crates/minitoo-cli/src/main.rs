@@ -234,19 +234,16 @@ fn project_root() -> Result<PathBuf, String> {
         .ok_or_else(|| "cannot locate the workspace root".to_string())
 }
 
-/// Stop every tool slot and report what the device said.
+/// Query mapped tool slots and stop only those currently active.
 ///
-/// Several tools own the display while active, so "stop them all" is the first
-/// thing to try when the panel is stuck on a tool face instead of a clock.
+/// Sending `0x72` blindly to an idle countdown slot opens the `01:00`
+/// countdown UI on MiniToo and blocks clock switching.
 fn stop_tools(session: &mut Session<BridgeTransport>) -> divoom_core::Result<()> {
-    for tool in Tool::ALL {
-        let ack = session.request(&tool.stop_frame(), REPLY_TIMEOUT)?;
-        println!(
-            "tool {}: stop ack ok={} data={:02x?}",
-            tool.as_u8(),
-            ack.is_ok(),
-            ack.data
-        );
+    let stopped = session.stop_active_tools(REPLY_TIMEOUT)?;
+    if stopped.is_empty() {
+        println!("all tools already stopped");
+    } else {
+        println!("stopped active tools: {stopped:?}");
     }
     Ok(())
 }
@@ -608,7 +605,8 @@ fn brightness(
             })?;
             let json = device::set_brightness_json(level)?;
             session.send_json(&json)?;
-            // Confirm via 0x31 read-back when the firmware answers promptly.
+            // Give firmware a beat to apply the new brightness before 0x31 read-back.
+            std::thread::sleep(Duration::from_millis(150));
             let actual = query_brightness(session).unwrap_or(level);
             println!("brightness = {actual}%");
             Ok(())
@@ -649,8 +647,13 @@ fn select_clock(
         })?,
         None => device::DEFAULT_CLOCK_ID,
     };
-    // Clear any tool owning the panel before selecting a clock face.
-    let _ = session.stop_all_tools(REPLY_TIMEOUT);
+    // Only stop tools that are actually running (blindly writing 0x72 to an
+    // idle countdown slot opens the 01:00 countdown screen and blocks clock
+    // selection).
+    let stopped = session.stop_active_tools(REPLY_TIMEOUT)?;
+    if !stopped.is_empty() {
+        println!("stopped active tools: {stopped:?}");
+    }
     restore_clock(session, clock_id)
 }
 

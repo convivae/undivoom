@@ -241,6 +241,31 @@ impl<T: Transport> Session<T> {
         self.request(frame, timeout)
     }
 
+    /// Query the four mapped tool slots (`0x71`) and send stop frames (`0x72`)
+    /// **only** to tools that are currently active.
+    ///
+    /// Prefer this over [`stop_all_tools`](Self::stop_all_tools) before
+    /// switching clock faces: blindly writing `0x72` to an idle countdown slot
+    /// switches MiniToo onto the countdown UI (`01:00`) where
+    /// `Channel/SetClockSelectId` is silently ignored.
+    pub fn stop_active_tools(&mut self, timeout: Duration) -> Result<Vec<Tool>> {
+        let mut stopped = Vec::new();
+        for tool in [
+            Tool::Stopwatch,
+            Tool::Scoreboard,
+            Tool::Noise,
+            Tool::Countdown,
+        ] {
+            if let Ok(state) = self.tool_state(tool, timeout) {
+                if state.is_active() {
+                    let _ = self.request(&tool.stop_frame(), timeout);
+                    stopped.push(tool);
+                }
+            }
+        }
+        Ok(stopped)
+    }
+
     /// Stop every tool slot, as a safety measure.
     ///
     /// Sends all eight stop frames and waits for each acknowledgement, so a
@@ -630,8 +655,33 @@ mod tests {
         let frames = crate::frame::StreamParser::new().feed(&sent);
         assert_eq!(frames.len(), 8);
         for (i, frame) in frames.iter().enumerate() {
-            assert_eq!(frame.payload, vec![i as u8, 0x00]);
+            let expected = match i {
+                1 => vec![0x01, 0x00, 0x00, 0x00, 0x00, 0x00],
+                3 => vec![0x03, 0x00, 0x00, 0x00],
+                _ => vec![i as u8, 0x00],
+            };
+            assert_eq!(frame.payload, expected);
         }
+    }
+
+    #[test]
+    fn stop_active_tools_skips_idle_countdown() {
+        let mut mock = MockTransport::new();
+        // Stopwatch stopped, scoreboard off, noise on, countdown stopped (flag=1).
+        mock.push_reply(&ack_frame(0x71, &[0x00, 0x00]));
+        mock.push_reply(&ack_frame(0x71, &[0x01, 0x00, 0x00, 0x00, 0x00, 0x00]));
+        mock.push_reply(&ack_frame(0x71, &[0x02, 0x01]));
+        mock.push_reply(&ack_frame(0x72, &[0x02]));
+        mock.push_reply(&ack_frame(0x71, &[0x03, 0x01, 0x01, 0x00]));
+        let mut session = Session::new(mock);
+        let stopped = session.stop_active_tools(DEFAULT_TIMEOUT).unwrap();
+        assert_eq!(stopped, vec![Tool::Noise]);
+        let sent = session.transport().sent().to_vec();
+        let frames = crate::frame::StreamParser::new().feed(&sent);
+        // 4 queries + 1 stop (only Noise; Countdown 0x72 is NOT sent!).
+        assert_eq!(frames.len(), 5);
+        assert_eq!(frames[3].cmd, Command::SetTool.as_u8());
+        assert_eq!(frames[3].payload, vec![0x02, 0x00]);
     }
 
     #[test]

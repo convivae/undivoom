@@ -75,9 +75,18 @@ impl Tool {
         matches!(self, Tool::Scoreboard | Tool::Noise)
     }
 
-    /// A frame that stops this tool. Safe to send to any slot.
+    /// A frame that stops this tool using the exact payload shape the App sends.
+    ///
+    /// Scoreboard (`CmdManager.u3`) expects 6 bytes and countdown (`CmdManager.s3`)
+    /// expects 4 bytes — sending a truncated 2-byte `[3, 0]` to MiniToo leaves
+    /// the firmware stuck on the `01:00` countdown screen.
     pub fn stop_frame(self) -> Frame {
-        Frame::command(Command::SetTool, vec![self.as_u8(), 0x00])
+        let payload = match self {
+            Tool::Scoreboard => vec![self.as_u8(), 0x00, 0x00, 0x00, 0x00, 0x00],
+            Tool::Countdown => vec![self.as_u8(), 0x00, 0x00, 0x00],
+            _ => vec![self.as_u8(), 0x00],
+        };
+        Frame::command(Command::SetTool, payload)
     }
 
     /// A frame that reads this tool's state.
@@ -218,6 +227,17 @@ pub enum ToolState {
 }
 
 impl ToolState {
+    /// Whether this reply indicates the tool is currently active / running.
+    pub fn is_active(&self) -> bool {
+        match self {
+            ToolState::StopwatchRunning => true,
+            ToolState::Scoreboard(s) => s.on,
+            ToolState::Noise { on } => *on,
+            ToolState::Countdown(c) => c.is_running(),
+            ToolState::StopwatchStopped | ToolState::Unmapped { .. } => false,
+        }
+    }
+
     /// Decode a `0x71` reply.
     ///
     /// # Errors
@@ -393,7 +413,12 @@ mod tests {
         assert_eq!(frames.len(), 8);
         for (i, frame) in frames.iter().enumerate() {
             assert_eq!(frame.cmd, Command::SetTool.as_u8());
-            assert_eq!(frame.payload, vec![i as u8, 0x00]);
+            let expected = match i {
+                1 => vec![0x01, 0x00, 0x00, 0x00, 0x00, 0x00],
+                3 => vec![0x03, 0x00, 0x00, 0x00],
+                _ => vec![i as u8, 0x00],
+            };
+            assert_eq!(frame.payload, expected);
         }
     }
 
