@@ -6,15 +6,20 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 APP_NAME="Undivoom"
 APP_BUNDLE="$SCRIPT_DIR/dist/$APP_NAME.app"
 
-export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
+# Prefer the caller's toolchain; also support rustup's usual install locations.
+export PATH="$PATH:$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin"
+for tool in cargo python3 swift swiftc; do
+  if ! command -v "$tool" >/dev/null; then
+    echo "Missing $tool. See apps/macos/README.md for build prerequisites." >&2
+    exit 1
+  fi
+done
 
 echo "1/4 Building Rust minitoo-cli (release)..."
-(cd "$REPO_ROOT" && cargo build --release -p minitoo-cli)
+(cd "$REPO_ROOT" && cargo build --locked --release --target-dir target -p minitoo-cli)
 
 echo "2/4 Ensuring spp_bridge is compiled..."
-if [[ ! -x "$REPO_ROOT/scripts/bin/spp_bridge" ]]; then
-  (cd "$REPO_ROOT" && python3 scripts/minitoo.py selftest >/dev/null)
-fi
+python3 "$REPO_ROOT/scripts/minitoo.py" build-bridge
 
 echo "3/4 Building SwiftUI menu bar app (release)..."
 (cd "$SCRIPT_DIR" && swift build -c release)

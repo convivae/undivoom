@@ -40,21 +40,20 @@
 
 ### 前置依赖
 
-- macOS 13+、Rust（`cargo`）、Python 3、Command Line Tools（`swiftc` + SwiftPM，无需完整 Xcode）。切换蓝牙归属用 `blueutil`；Python 差分测试需 `zstd`，图片/GIF 脚本还需 `ffmpeg`。
-- MiniToo 已与 Mac 配对（蓝牙地址可通过环境变量 `DIVOOM_ADDRESS` 指定，默认 `b1-21-81-3e-da-a2`）
-- 在仓库根目录执行以下命令，首次打包或修改 Swift 桥后生成 `scripts/bin/spp_bridge`，无需连接设备。`selftest` 只测编解码，不会编译桥。
-
-```bash
-python3 -c 'from scripts.minitoo import ensure_bridge; print(ensure_bridge())'
-```
+- **构建**：macOS 13+，安装 Command Line Tools（Swift 5.10+、SwiftPM、Git）、Rust stable（Cargo）和 Python 3.9+。无需完整 Xcode、预编译蓝牙桥或连接设备。首次构建需下载 Cargo 依赖。详见 [macOS 构建指南](apps/macos/README.md)。
+- **连接实机**：先在系统设置中配对 MiniToo。项目默认连接开发机的设备；换设备请设置 `DIVOOM_ADDRESS`，见构建指南。
+- **可选工具**：切换蓝牙归属用 `blueutil`；Python 自测与差分需 `zstd`，图片/GIF 脚本还需 `ffmpeg`。这些命令行工具不是打包依赖。
 
 ### 0. macOS 菜单栏 App（[`apps/macos/`](apps/macos/README.md)）
 
 ```bash
+git clone https://github.com/convivae/undivoom.git
+cd undivoom
 ./apps/macos/build-app.sh
 open apps/macos/dist/Undivoom.app
 ```
 
+首次打包会自动编译蓝牙桥；桥源码更新后重新运行同一脚本即可。可将整个 App 拖入 `/Applications`，不要只复制主程序。
 打包生成的 `Undivoom.app` 已内置 `minitoo` 与 `spp_bridge`（`LSUIElement = true`，仅驻留菜单栏），
 可切换表盘、硬件监控、猫鼠桌宠、自定义动画与混音画面，并控制亮度、屏幕和静音。
 
@@ -70,7 +69,8 @@ cargo clippy --all-targets -- -D warnings
 cargo doc --no-deps
 python3 scripts/diff_core.py          # Rust core vs Python 管线 68 组逐字节差分
 
-# 构建 CLI
+# 只开发 CLI、不打包 App 时：生成实机所需的桥（不连接设备）
+python3 scripts/minitoo.py build-bridge
 cargo build -p minitoo-cli
 
 # 查看设备状态（音量、亮度、屏幕），不进入工具页面
@@ -162,8 +162,7 @@ GLOSSARY.md             领域术语
 
 ## 路线
 
-1. **先解决首次打包**：让 `build-app.sh` 在全新检出、没有预编译蓝牙桥时也能直接生成独立 App。
-2. **macOS 日常使用**：先做本地图片和 GIF 的预览、发送与返回表盘，再做登录时启动和安全的系统配置编辑。
-3. **Android 原生客户端**：先用 `BluetoothSocket` 接入 Rust core，验证读状态、静音和切表盘，再接入 AVRCP 歌词。
+1. **macOS 日常使用**：先做本地图片和 GIF 的预览、发送与返回表盘，再做登录时启动和安全的系统配置编辑。
+2. **Android 原生客户端**：先用 `BluetoothSocket` 接入 Rust core，验证读状态、静音和切表盘，再接入 AVRCP 歌词。
 
 详细顺序与验收标准见 [TODO.md](TODO.md#下一步)。混音、音乐律动和其他声音测试暂缓。

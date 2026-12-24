@@ -110,6 +110,7 @@ apps/
   macos/                    macOS 原生菜单栏 App（SwiftPM，无需完整 Xcode）
     Package.swift             SwiftUI MenuBarExtra 工程配置（macOS 13+）
     build-app.sh              一键打包自包含 dist/Undivoom.app（含 minitoo + spp_bridge）
+    test-build.sh             仅用 Git 跟踪的源码验证干净打包、桥更新和移出仓库后的离线预览
     Sources/Undivoom/         UndivoomApp / DeviceController（单连接状态机）/ MenuBarView / BackendLocator / Models
 crates/
   divoom-core/              无 IO 协议核心库（#![forbid(unsafe_code)]）
@@ -324,7 +325,8 @@ python3 scripts/minitoo.py restore-clock --full          # 兜底：重放 App �
 ### macOS 改动与验证
 
 - 改菜单栏先看 [apps/macos/README.md](apps/macos/README.md)。`DeviceController.swift` 串行调度子进程；长驻模式用 `SIGINT` 收尾。快捷键固定 `996` / `984`，下拉框是独立选择。
-- 从仓库根目录执行 `python3 -c 'from scripts.minitoo import ensure_bridge; print(ensure_bridge())'`，再运行 `./apps/macos/build-app.sh`。`selftest` 不编译桥。重新打包前先停长驻模式并退出旧 App。
+- 仓库根目录直接运行 `./apps/macos/build-app.sh`，脚本自动生成或更新蓝牙桥。重新打包前先停长驻模式并退出旧 App。
+- 改打包流程、桥编译或路径查找后跑 `./apps/macos/test-build.sh`（不连设备；新增源文件须先纳入 Git）。`selftest` 仅检验编解码，不是构建依赖。
 - 验收使用 `apps/macos/dist/Undivoom.app/Contents/Resources/bin/minitoo`，不要只跑 `target/debug`。若涉及 UI，还要 `open apps/macos/dist/Undivoom.app` 从菜单栏实点；记录实测入口和用户观察。
 
 ### Rust core 的四条铁律

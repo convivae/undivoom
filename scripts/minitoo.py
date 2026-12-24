@@ -345,7 +345,11 @@ def probe_avg_frame_delay_ms(path: Path) -> int | None:
 
 
 def ensure_bridge() -> Path:
-    if not BRIDGE_BIN.exists() or BRIDGE_SRC.stat().st_mtime > BRIDGE_BIN.stat().st_mtime:
+    if (
+        not BRIDGE_BIN.is_file()
+        or not os.access(BRIDGE_BIN, os.X_OK)
+        or BRIDGE_SRC.stat().st_mtime_ns > BRIDGE_BIN.stat().st_mtime_ns
+    ):
         BRIDGE_BIN.parent.mkdir(parents=True, exist_ok=True)
         print(f"Compiling {BRIDGE_SRC.name}...", file=sys.stderr)
         subprocess.run(
@@ -363,6 +367,8 @@ def ensure_bridge() -> Path:
             ],
             check=True,
         )
+    if not BRIDGE_BIN.is_file() or not os.access(BRIDGE_BIN, os.X_OK):
+        raise SystemExit(f"Expected an executable RFCOMM bridge at {BRIDGE_BIN}")
     return BRIDGE_BIN
 
 
@@ -667,7 +673,7 @@ def run_selftest() -> None:
     blank_df = build_0x8b_display_file([make_test_frame("blank")], speed_ms=100)
     print(f"Blank {PANEL_W}x{PANEL_H} 0x8B display file length: {len(blank_df)} bytes (app log was 29)")
     assert len(blank_df) == 29, f"Expected 29 bytes, got {len(blank_df)}"
-    assert blank_df[0] == 0x25 and blank_df[1] == 1 and blank_df[4:6] == b"\x08\x08"
+    assert blank_df[:6] == bytes.fromhex("25 01 00 64 08 0a")  # 100 ms, 160×128
 
     start_8b = encode_frame(CMD_NEW_GIF_2020, struct.pack("<BI", 0x00, len(blank_df)))
     assert len(start_8b) == 12, len(start_8b)
@@ -706,6 +712,7 @@ def main() -> None:
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("selftest", help="Run offline codec/framing self-tests")
+    sub.add_parser("build-bridge", help="Build or update spp_bridge without connecting to Bluetooth")
     sub.add_parser("devices", help="List paired Bluetooth devices on macOS")
     s_scan = sub.add_parser("scan", help="Scan nearby classic Bluetooth devices")
     s_scan.add_argument("--seconds", type=int, default=8)
@@ -860,6 +867,9 @@ def main() -> None:
         return
 
     bridge = ensure_bridge()
+    if args.cmd == "build-bridge":
+        print(bridge)
+        return
     if args.cmd == "devices":
         subprocess.run([str(bridge), "--list"], check=True)
         return

@@ -100,7 +100,7 @@ enum BackendError: LocalizedError {
         case .missingMinitoo:
             return "未找到 minitoo 二进制，请先运行 cargo build -p minitoo-cli"
         case .missingBridge:
-            return "未找到 spp_bridge，请先运行 python3 scripts/minitoo.py selftest"
+            return "蓝牙桥 spp_bridge 缺失或不可执行。请重新打包 App；开发模式下在仓库根目录运行 python3 scripts/minitoo.py build-bridge。"
         }
     }
 }

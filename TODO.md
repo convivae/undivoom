@@ -10,10 +10,8 @@
 
 ### P0：干净环境打包
 
-- [ ] 修复 `apps/macos/build-app.sh` 的桥编译步骤。目前缺少 `scripts/bin/spp_bridge` 时调用 `selftest`，
-  但它在 `ensure_bridge()` 前返回；已有旧桥时又跳过编译。打包前调用 `scripts/minitoo.py` 的 `ensure_bridge()`，并检查产物可执行。同步修正 CLI 和 `BackendLocator.swift` 的缺桥提示，移除两份 README 和 AGENTS.md 中的手动编译步骤。
-  **验收**：在独立的干净检出中，仅用 Command Line Tools + SwiftPM、Rust、Python 运行一次打包脚本；
-  包内 `minitoo` 和 `spp_bridge` 都可执行。修改桥源码时间再打包会重编。移出仓库启动 App，能读取设备状态。
+- [x] `./apps/macos/build-app.sh` 自动检查并生成蓝牙桥，缺失、不可执行或源文件更新时重编。CLI 和菜单栏的错误提示、[从零构建说明](apps/macos/README.md) 已同步。
+- [x] `./apps/macos/test-build.sh` 验证干净构建、更新桥、包内可执行文件与仓库外离线预览；另验证移出仓库后 App 能启动。用户确认设备已关机，本次不要求实机状态回读（实验 35）。
 
 ### P1：macOS 本地图片和 GIF
 

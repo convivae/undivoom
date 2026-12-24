@@ -193,12 +193,20 @@ environment:
 /// (so `Undivoom.app` can bundle both binaries self-contained), then the repo's
 /// `scripts/bin/spp_bridge`.
 fn bridge_path() -> Result<PathBuf, String> {
+    use std::os::unix::fs::PermissionsExt;
+    let executable = |path: &Path| {
+        path.metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
     if let Ok(explicit) = std::env::var("DIVOOM_BRIDGE") {
         let p = PathBuf::from(explicit);
-        if p.exists() {
+        if executable(&p) {
             return Ok(p);
         }
-        return Err(format!("DIVOOM_BRIDGE does not exist: {}", p.display()));
+        return Err(format!(
+            "DIVOOM_BRIDGE is missing or not executable: {}",
+            p.display()
+        ));
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
@@ -207,7 +215,7 @@ fn bridge_path() -> Result<PathBuf, String> {
                 dir.join("../Resources/spp_bridge"),
                 dir.join("../Resources/bin/spp_bridge"),
             ] {
-                if candidate.exists() {
+                if executable(&candidate) {
                     return Ok(candidate);
                 }
             }
@@ -215,11 +223,11 @@ fn bridge_path() -> Result<PathBuf, String> {
     }
     let root = project_root()?;
     let compiled = root.join("scripts/bin/spp_bridge");
-    if compiled.exists() {
+    if executable(&compiled) {
         return Ok(compiled);
     }
     Err(format!(
-        "{} is missing; build it once with `python3 scripts/minitoo.py selftest`",
+        "{} is missing or not executable; run `python3 scripts/minitoo.py build-bridge` from the repo root or rebuild the app",
         compiled.display()
     ))
 }
