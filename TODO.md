@@ -1,14 +1,42 @@
-# TODO — MiniToo 协议能力待办
+# TODO — MiniToo 客户端与协议待办
 
 > 开工前先读 [AGENTS.md](AGENTS.md)（硬约束、环境、抓包工具链、踩坑）。
 > 盘点来源见 [docs/feature-coverage.md](docs/feature-coverage.md)。
 > 逐项验证记录写入 [docs/device-verification.md](docs/device-verification.md)，协议结论写入 [docs/protocol-spec.md](docs/protocol-spec.md)。
 
+## 下一步
+
+建议顺序如下，从上到下一次做一项。下方 A–E 是协议研究记录和备选项，不是本轮执行队列。
+
+### P0：干净环境打包
+
+- [ ] 修复 `apps/macos/build-app.sh` 的桥编译步骤。目前缺少 `scripts/bin/spp_bridge` 时调用 `selftest`，
+  但它在 `ensure_bridge()` 前返回；已有旧桥时又跳过编译。打包前调用 `scripts/minitoo.py` 的 `ensure_bridge()`，并检查产物可执行。同步修正 CLI 和 `BackendLocator.swift` 的缺桥提示，移除两份 README 和 AGENTS.md 中的手动编译步骤。
+  **验收**：在独立的干净检出中，仅用 Command Line Tools + SwiftPM、Rust、Python 运行一次打包脚本；
+  包内 `minitoo` 和 `spp_bridge` 都可执行。修改桥源码时间再打包会重编。移出仓库启动 App，能读取设备状态。
+
+### P1：macOS 本地图片和 GIF
+
+- [ ] **先做静态图**：在平台层解码 PNG/JPEG，等比缩放、黑边补齐为 160×128 RGB888。复用 `DisplayFile::build` 与 `Session::send_display`，走 `BD 31 + 0x8B` 临时显示，不改相簿和自定义槽。
+  **验收**：横图、竖图各一张，预览与设备方向和比例一致；无效文件不发送，能回到 996。
+- [ ] **再做 GIF**：处理帧时长、帧数和大小上限，超限给出提示。以 `scripts/minitoo.py send-anim` 为对照。
+  **验收**：短 GIF 能正确循环，超限或损坏的输入不占用连接，原有 984 作品不变。
+- [ ] **菜单栏接入**：文件选择与拖放共用预览、确认和错误提示。经 `DeviceController` 停止长驻任务并等待释放连接后再发。
+  **验收**：从监控和桌宠分别切入，取消时不发包，发送后内容不被旧任务覆盖；用户确认显示效果及返回翻页时钟。
+
+### P2：日常设置与 Android 起步
+
+- [ ] **登录时启动**：默认关闭，用户可开关；重启后核实系统登录项状态，不自动抢占蓝牙连接。
+- [ ] **系统配置**：先只读展示 `Sys/DevUpdateConf` 的 10 个字段。仅在具备可信的 33 字段完整缓存时开放单项编辑；
+  从 24 小时制开始，写前展示差异，写后核对可回读项，缺字段或缓存不可信时禁止写入。
+- [ ] **Android 最小客户端**：先用 USB 测试机验证已配对设备选择、蓝牙权限和 `BluetoothSocket` RFCOMM 连接，复用 Rust core。
+  **验收**：读状态 → 静音回读 00 → 984/996 双向切换 → 断开并重连。AVRCP 歌词另排，不在首次连接测试中播放音频。
+
 ## 工作规则
 
 1. **一次只做一项**，做完再开下一项。
 2. 每项完成后：更新 `docs/device-verification.md`（实验记录）+ `docs/protocol-spec.md`（协议结论）+ 本文件勾选，然后 **立即 `git commit` + `git push`**。
-3. 测试前：强杀 App + 关闭手机蓝牙，Mac 独占 SPP（`scripts/minitoo.py` / 各 `scan_*.py` 已内置）。
+3. 实机测试前：按 [AGENTS.md §3.2](AGENTS.md#32-设备只接受一条连接) 确认归属并释放旧连接，不假设脚本会自动交接设备。
 4. 测试后：设备回到表盘态（`python3 scripts/minitoo.py restore-clock`）。
 5. 成功分级：**App 发送 → 设备应答 → 协议完成 → 肉眼可见**，四层分开记录，不混为一谈。
 6. 硬件可见结果必须由用户肉眼确认；没有可编程的显示模式回读。
@@ -91,7 +119,7 @@
       - 避开限制：QQ 音乐播放中忽略新的 `VIEW` intent（无法脚本化切歌），改用“切歌即换行”
       - 注意：MediaStore `_id` 顺序与文件名不一致，需按名称排序播放
 - [ ] 扫描 `Background` 全取值区间，绘制“歌词背景 / 图片轮播”映射表
-- [ ] 备选：用最小音量做真实音乐播放（A2DP 推流）验证设备端歌词解析
+- 暂缓：真实音乐播放（A2DP 推流）验证设备端歌词解析，遵循 D 节。
 - 脚本：`scripts/test_lyric.py`、`scripts/test_text_channels.py`、`scripts/test_led_word.py`
 
 ### A2 灯光 / 氛围灯 — ❌ 设备不支持（实验 19）
@@ -188,8 +216,8 @@
 - [ ] `0x50 SPP_SET_ANDROID_ANCS`、`0x3C SPP_SET_ANCS_NOTICE_PIC`、`0x84 SPP_RESET_NOTIFICATIONS`、`BD 27`
 
 ### B8 工具 / 温度 / 天气
-- [ ] `0x59 SPP_GET_DEVICE_TEMP_INFO`、`0x5D/0x5E/0x5F/0x73`
-- [ ] `0x71 SPP_GET_TOOL_INFO`、`0x72 SPP_SET_TOOL_INFO`
+- [x] `0x5D` 天气写入、`0x71 SPP_GET_TOOL_INFO`、`0x72 SPP_SET_TOOL_INFO`（见已完成基线）
+- [ ] `0x59 SPP_GET_DEVICE_TEMP_INFO`、`0x5E/0x5F/0x73`
 - [ ] `Weather/SendCurrent`、`Weather/Send5Days`、`Weather/SearchCity`
 
 ### B9 留言 / 涂鸦
@@ -239,7 +267,7 @@
 
 ## D. 声音相关（暂缓）
 
-> 按用户约定暂缓。如必须测试，使用最小音量。
+> 用户已明确暂停。实验 34 在 `1/15` 播放短音，用户未听清，未确认面板是否随音变化。不要主动补测、提高音量或把 `0x6A` 当作音乐律动。只有用户重新明确要求后再按 AGENTS.md §3.1 操作。
 
 - [ ] 音乐播放控制：`0x07/0x08/0x09/0x0A/0x11/0x12/0x47/0x7D/0xB4/0xB8/0xB9`、`BD 32/34/36`
 - [ ] FM 收音机：`0x60/0x61/0x63/0x64/0x67/0x68/0x69/0x70`
@@ -275,5 +303,4 @@
 - [x] 新版 App 内置 CLI 实机目视确认：`984` 动画轮播 → `996` 翻页时钟（实验 33）
 - [x] 直接点击新版菜单栏「自定义动画」和「翻页表盘」复测双向切换（用户确认）
 - [x] 「混音画面」明确仅切显示，再点退出回翻页时钟；实验 34 已验证最低档音量与恢复静音
-- [ ] 确认实验 34 的短音听感及面板反应；不能把 `0x6A` 进入命令当作音乐可视化
-- [ ] macOS 菜单栏 App 进阶（开机自启、图片/GIF 拖放上传、系统配置项）与 Android 原生客户端
+- 混音听感与律动验证移入 D 节暂缓；客户端开发顺序见[下一步](#下一步)。

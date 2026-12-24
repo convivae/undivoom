@@ -268,7 +268,7 @@ Rust core 保留 `CustomFaceFile` 作为 legacy 实现；MiniToo 应使用
 
 `Mixer/Start`、`Mixer/Stop`、`Mixer/Set`、`Mixer/SetNew` 在反编译源码里存在，
 但 HCI 显示**进入炫音工厂时 App 只发了 `0x6A`**，一条 `Mixer/*` 都没有。
-源码 `MixDeviceCmd.g/h` 将 `Mixer/Start` / `Mixer/Stop` 分给 Wi-Fi 路径，蓝牙路径调用 `CmdManager.L2(0,0,true/false)`。`MixerMainFragment.standardLoad/onDestroy` 对应进入/退出，手机端另有 `MixSoundModel` / `MixNewSoundModel` 播放音频。仅切换画面不会启动这些演奏逻辑，不能据此推断它会随外部音乐变化。
+源码 `MixDeviceCmd.g/h` 将 `Mixer/Start` / `Mixer/Stop` 分给 Wi-Fi 路径，蓝牙路径调用 `CmdManager.L2(0,0,true/false)`。`MixerMainFragment.standardLoad/onDestroy` 对应进入/退出，手机端另有 `MixSoundModel` / `MixNewSoundModel` 播放音频。仅切换画面不会启动这些演奏逻辑。实验 34 只确认最低档回读和音频路由，未确认听感与自动律动，后续声音测试暂缓。
 
 #### 抓包注意事项
 

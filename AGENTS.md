@@ -17,19 +17,19 @@
 
 ## 2. 当前状态（接手速览）
 
-- **协议测绘（实验 1–32）**：主体能力已全部在实机或 App 抓包中坐实，包括显示链路（`0x8B` 160×128 Zstd）、
+- **协议测绘**：主体能力已在实机或 App 抓包中验证，包括显示链路（`0x8B` 160×128 Zstd）、
   相簿（`0x8F` JPEG）、自定义动画（`Channel/SetCustom` + `BD 30` + `0xBE`，可绕开云端）、
   温馨留言（`Voice/Upload` + `BD 29` + `0xBE` AAC）、炫音工厂（`0x6A`）、表盘与恢复、
   系统配置（`Sys/SetConf` 33 字段）、定时计划、闹钟、开关机计划、天气、工具类、物理按键（不走 SPP）。
   剩余多为声音类（按约定暂缓）与少量边缘功能。
-- **Rust 协议核心（`crates/divoom-core`）**：已完成并全绿（`#![forbid(unsafe_code)]`，
-  129 单元测试 + 7 抓包回放 + 6 解析鲁棒性 + 4 文档测试，与 Python 管线 68/68 逐字节差分一致），
+- **Rust 协议核心（`crates/divoom-core`）**：无 IO、`#![forbid(unsafe_code)]`，有黄金帧、抓包回放、解析鲁棒性与 Python 逐字节差分测试，
   含 T3 有状态假设备 `MockDevice` 与纯 Rust 5×7 像素渲染器 `render.rs`。
 - **macOS CLI 客户端（`crates/minitoo-cli`）**：`divoom-core` 的第一个真实消费端，复用 `scripts/bin/spp_bridge`，
   已实机验证 `smoke`、`monitor`（本机/无影/手机三页轮转 + 断线自动重连）、`mascot`（黑客绿 ASCII 猫捉老鼠动态桌宠）、
-  `custom-animation`、`mixer`、`games`、`mute`、`restore-clock` 等命令。
+  `custom-animation`、`mute`、`restore-clock`。`games` 只确认了 ACK，未确认游戏画面。
 - **macOS 菜单栏 App（`apps/macos/`）**：SwiftUI `MenuBarExtra` 原生菜单栏控制器，无需完整 Xcode（Command Line Tools + SwiftPM 编译），`./apps/macos/build-app.sh` 产出内置 `minitoo` + `spp_bridge` 的独立 `Undivoom.app`，内置单连接状态机与退出自动恢复表盘。
-- **下一步**：继续完善 macOS 菜单栏 App（如开机自启、自定义图片/GIF 拖放上传、系统配置页）并启动 Android 原生客户端。
+- **接手入口**：先看 [TODO.md 的下一步](TODO.md#下一步)，从首个未完成项开始，用户另有指定时以用户为准。Android 原生客户端尚未开始。
+- **实机基线**：实验 33 已由用户确认菜单栏 `984 ↔ 996` 双向切换。实验 34 只确认音频路由、最低档回读及恢复静音；用户未听清，律动未确认，已暂停。
 
 进度和待办看 [TODO.md](TODO.md)，功能覆盖看 [docs/feature-map.md](docs/feature-map.md)，架构见 [docs/rust-core.md](docs/rust-core.md)。
 
@@ -39,7 +39,7 @@
 
 ### 3.1 设备会真的出声，必须主动静音
 
-MiniToo **自带喇叭，手机静音对它无效**。任何可能发声的操作前：
+MiniToo **自带喇叭，手机静音对它无效**。声音测试已暂停。实验 34 的最低档授权只适用于当次，不能据此重放、调高音量或更改系统默认输出。用户明确要求恢复测试后，仍须先执行：
 
 ```bash
 ./target/debug/minitoo mute         # 或 python3 scripts/minitoo.py mute
@@ -51,12 +51,13 @@ MiniToo **自带喇叭，手机静音对它无效**。任何可能发声的操�
 是各自独立的字段，必须单独写 0。
 
 **记分板（`0x72 [1,…]`）和噪音检测（`0x72 [2,1]`）会让设备持续大声鸣叫**，
-停下要给它们发 `0x72 [tool, 0]`（或 `minitoo stop-tools`）。除非用户明确要求，不要碰这两个。
-（注：纯显示功能如 `minitoo monitor` / `minitoo mascot` 不修改用户音量，只停工具槽。）
+除非用户明确要求，不要启动。明确需要停工具时使用 `Tool::stop_frame` 的完整载荷（记分板 6 字节、倒计时 4 字节）。
+`minitoo stop-tools` 查询 4 个已知槽并尝试停止运行项，不是全槽复位，也不保证退出工具画面。
 
 ### 3.2 设备只接受一条连接
 
-手机 App 和 Mac 不能同时连。**不要在未告知用户的情况下静默切换设备归属。** 切换时：
+手机 App 和 Mac 不能同时连。**不要在未告知用户的情况下静默切换设备归属。**
+Mac 上先检查 `pgrep -x minitoo` 和 `pgrep -x spp_bridge`。若菜单栏正在跑监控或桌宠，先协调停止，等它恢复表盘并释放连接，再用脚本。切换时：
 
 - 转 Mac 测试：`adb -s ZYPZ261A01M65K00082 shell svc bluetooth disable`（或强杀 App），再 `blueutil --power 1`。
 - 转手机：**`blueutil --power 0` 关掉 Mac 蓝牙**，再开手机蓝牙并在 App 里重连。
@@ -130,7 +131,7 @@ crates/
   minitoo-cli/              macOS CLI 客户端（divoom-core 第一个真实消费端）
     src/
       bridge.rs               BridgeTransport（包装 scripts/bin/spp_bridge）
-      main.rs                 smoke / mute / volume / lyric-config / restore-clock / stop-tools /
+      main.rs                 status / brightness / screen / clock / smoke / mute / volume / lyric-config / restore-clock / stop-tools /
                               mixer / games / custom-face / custom-animation / monitor /
                               mascot / mascot-preview / render-test / raw
       sampler.rs              macOS 本机指标采样（CPU / Activity Monitor 口径内存 / 网络 / IOKit 电池）
@@ -139,7 +140,7 @@ crates/
       mascot/                 ASCII 字符画猫捉老鼠动态桌宠（mod/sprites/cat/mouse，独立双控制器）
 docs/                       结论性文档，随每个实验更新
   protocol-spec.md            协议规范（帧格式 + 每条命令的字节布局）
-  device-verification.md      实验日志（实验 1–32，按时间追加）
+  device-verification.md      实验日志（按时间追加；表盘丢帧看实验 33，混音看实验 34）
   feature-map.md              App UI 功能 → 协议总表
   rust-core.md                Rust core 与 minitoo-cli 架构、设计决策与实机记录
   testing-strategy.md         四层测试策略；改了协议构造器必须跑差分测试
@@ -190,9 +191,10 @@ GLOSSARY.md                 领域术语
 
 ## 7. 抓包工具链
 
-按「成本从低到高」选择，能用低成本的就不用高的。
+仅使用 USB 测试机。先在当前 shell 固定目标，以下所有 ADB 命令和脚本沿用该设置。按成本从低到高选择。
 
 ```bash
+export ANDROID_SERIAL=ZYPZ261A01M65K00082
 # 1) JSON 载荷（App→设备，含完整命令对象，自动脱敏）
 python3 scripts/logcat_capture.py clear
 # ... 操作 App ...
@@ -261,7 +263,7 @@ ACK：`0x04 | <cmd> | 0x55 | data…`。**注意 `TimePlan/*`、`0x6A` 等命令
 | --- | --- | --- |
 | `0x08` / `0x09` | 设/读音量 | 量化到 0..15，`0x08 00` 才是真静音 |
 | `0x18` | 时间同步 | — |
-| `0x6A` | 炫音工厂显示开关 | `[00,00,01]` 进入、`[00,00,00]` 自动回时钟，无 ACK |
+| `0x6A` | 混音画面（炫音工厂） | `[00,00,01]` 进入、`[00,00,00]` 退出，无 ACK；不是演奏或自动音乐可视化的证据 |
 | `0x8B` | 显示文件（图片/动画） | Zstandard，**160×128** RGB888，`rowCnt=height/16=8`、`colCnt=width/16=10`；无逐块 ACK |
 | `0x8F` | 相簿 JPEG 单图 | 前导帧 + `0x1F` 文件头（`speed:u16BE`）+ JPEG，上传即进相册轮播 |
 | `0xA0` | 游戏列表进出 | `[01,01]` / `[00,00]`，回空 ACK，可见效果未确认；具体游戏走 `0x17`/`0x21` |
@@ -291,40 +293,39 @@ ACK：`0x04 | <cmd> | 0x55 | data…`。**注意 `TimePlan/*`、`0x6A` 等命令
 
 1. **`Sys/SetConf` 是整份覆盖**：漏写字段会被清零。永远 读缓存 → 改一项 → 整份写 → 回读 diff。
 2. **`TimePlan` 用当天秒数，`Alarm` 用 epoch 秒**。两者混用会得到完全错误的时间。
-3. **工具占屏会静默屏蔽切表盘**：倒计时等工具在跑时 `SetClockSelectId` 不生效，恢复或切自定义动画前先停掉全部 8 个工具槽（倒计时必须发 4 字节 `0x72 03000000`）。
-4. **自定义动画（`984`）必须满足三条前置条件**：`984` 在 `DeviceGetMyClock` 列表里、发了 `Channel/SetCustomGalleryTime`、没有工具占屏（实验 31）。
+3. **切表盘与停工具分开**：不要在 `clock`、监控恢复或桌宠退出时遍历 `0x71` / `0x72`，也不要重写亮度。看到 `01:00` 不能证明倒计时在运行。命令已排队但画面不变时，先查桥是否写完末帧（实验 33）。
+4. **切换与写入不同**：`clock 984` 只选已有列表，`custom-animation` 会写入/更新作品。新作品轮播需要登记 `984`、设置 `Channel/SetCustomGalleryTime` 且没有工具占屏（实验 31）。
 5. **同一段协议里字段语义不一致**：倒计时 `0x72` 的 byte2/byte3 是「分」和「秒」两个独立字节（不是 u16），而记分板是真 u16LE；倒计时回读的 flag 极性与写入的 `on` 相反（运行中回 `0`），秒表回读却是正极性（`1`=运行）。**每一处都单独实测，不要类比。**
 
 ## 9. 设备恢复配方
 
-设备跑到奇怪状态（图片轮播、无信号、白屏、工具占屏）时，按成本从低到高：
+常规恢复先用第一条；若 Rust 与 Python 结果不同，对照实验 33。仅在必要时才重放连接序列。
 
 ```bash
-./target/debug/minitoo stop-tools                          # 若有工具占屏，先清 8 个槽
-./target/debug/minitoo restore-clock                       # 最省：0x9F + 表盘列表 + SetClockSelectId(996)
-python3 scripts/minitoo.py restore-clock --full            # 重放 36 帧 App 连接序列
-python3 scripts/minitoo.py restore-clock --clock-id 996    # 指定表盘
+./target/debug/minitoo restore-clock                     # 默认翻页表盘 996
+python3 scripts/minitoo.py restore-clock --clock-id 996  # Python 对照
+python3 scripts/minitoo.py restore-clock --full          # 兜底：重放 App 连接序列
 ```
 
 `ClockList` 见 `device::KNOWN_CLOCK_IDS`（Rust，含自定义槽 `984` 在首位）和 `scripts/clock_list.json`。
-设备里必须有表盘列表，否则 `SetClockSelectId` 无效——必要时先 `BD 2B 00` 让设备推送 `Device/GetMyClock`，再回答列表。
+`Session::recover_clock` 的常规顺序：`0x9F` → `BD 2B 00` → 一次 `Channel/DeviceGetMyClock` 列表 → `Channel/SetClockSelectId`。最后两条没有显示 ACK。
 
-**兜底**：打开手机 App 连一次，App 会自己修好一切。
+`BridgeTransport::send` 只把 TX 写入管道。`finish()` 必须让 Swift 按序完成 `writeSync`、处理 `QUIT`、正常退出（超时 2 秒才强杀）。立即 kill 会丢掉列表和选择帧；`queued` 不是发送完成。若仍不恢复，再按 §3.2 协调手机 App 接管。
 
 ## 10. 写代码的约定
 
-- 正式协议代码只写在 `crates/divoom-core`，平台链路与展示逻辑写在 `crates/minitoo-cli`（及未来的 macOS/Android 客户端）；`scripts/` 仅作研究与差分参考工具。
-- 抓包/测试脚本与 CLI 展示模式必须**自动清理**（退出或 `Ctrl-C` 恢复表盘、不断开时留脏状态）。
+- 正式协议代码只写在 `crates/divoom-core`，平台链路与展示逻辑写在 `crates/minitoo-cli`、`apps/macos/` 或后续 Android 客户端；`scripts/` 仅作研究与差分参考工具。
+- 抓包/测试脚本与 CLI 展示模式必须**自动清理**（退出或 `Ctrl-C` 恢复表盘并释放连接）。
 - 输出的十六进制帧要能直接对照协议文档；解析结果打印字段名而不是裸字节。
 - 新增协议结论必须**同时**给出：源码位置（如 `CmdManager.t3`）与实测样本（hex）。
 
 ## 11. Rust core 与后续路线
 
-### 后续方向
+### macOS 改动与验证
 
-1. **macOS 原生菜单栏 App**：复用 `crates/divoom-core`，托管系统监控（`monitor`）、ASCII 桌宠（`mascot`）、表盘/亮度/自定义动画控制。
-2. **Android 原生客户端**：`BluetoothSocket` RFCOMM 实现 `Transport` + 原生 UI + AVRCP 歌词集成。
-3. **可选协议收尾**：自定义动画槽 2/3 的 `ClockId` 确认、`Lyric/SetConfig` 背景映射表、声音类按需解锁（先静音）。
+- 改菜单栏先看 [apps/macos/README.md](apps/macos/README.md)。`DeviceController.swift` 串行调度子进程；长驻模式用 `SIGINT` 收尾。快捷键固定 `996` / `984`，下拉框是独立选择。
+- 从仓库根目录执行 `python3 -c 'from scripts.minitoo import ensure_bridge; print(ensure_bridge())'`，再运行 `./apps/macos/build-app.sh`。`selftest` 不编译桥。重新打包前先停长驻模式并退出旧 App。
+- 验收使用 `apps/macos/dist/Undivoom.app/Contents/Resources/bin/minitoo`，不要只跑 `target/debug`。若涉及 UI，还要 `open apps/macos/dist/Undivoom.app` 从菜单栏实点；记录实测入口和用户观察。
 
 ### Rust core 的四条铁律
 

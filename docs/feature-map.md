@@ -60,7 +60,7 @@ legacy `0x8C/0x8D/0xB1` 在 MiniToo 上静默，但不代表自定义动画功�
 | 歌词显示 | `Lyric/Enter`/`GetConfig`/`SetConfig`；文字走 AVRCP Title | ✅ |
 | 早安唤醒 | `Alarm/Set`（`AlarmTime` = epoch 秒） | ✅ |
 | 音乐 | `0x08/09/0A/0B`、`BD 32/34/36` | 📦 |
-| 炫音工厂 | Mac「混音画面」仅发 `0x6A [00,00,01]` / `[00,00,00]`（无应答），不包含 Android 端的乐器、混音与录制 | ✅ 画面开关；未确认随外部音乐变化 |
+| 炫音工厂 | Mac「混音画面」仅发 `0x6A [00,00,01]` / `[00,00,00]`（无应答），不包含 Android 端的乐器、混音与录制 | ✅ 画面开关；实验 34 未确认听感或音乐律动，暂缓 |
 | 温馨留言 | `Voice/Upload` JSON → `BD 29 <id>` → `0xBE` AAC 文件传输 → `Voice/Marked` | ✅（App 实抓，未独立重放） |
 | 白噪声 | `WhiteNoise/Get` / `Set{EndStatus,OnOff,Time,Volume[8]}` | ✅ |
 | 定时开关 | `0x1F` 8 槽 | ✅ |

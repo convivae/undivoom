@@ -8,10 +8,13 @@
 - **原生歌词**：AVRCP Target 的 **Title 属性**（非 SPP 文本命令）。
 - **核心架构**：无 IO 的 Rust 协议库 [`crates/divoom-core`](crates/divoom-core) + 平台客户端（首个消费端为 [`crates/minitoo-cli`](crates/minitoo-cli)）。
 
-> 当前阶段：**协议测绘基本完成（32 轮实机实验），Rust 协议核心与 macOS CLI 客户端已实机跑通**，
-> 下一步为 macOS 菜单栏 App 与 Android 原生客户端。接手开发前请先读 [AGENTS.md](AGENTS.md)。
+> **当前可用：** [macOS 菜单栏 App](apps/macos/README.md)、Rust CLI 和协议核心。用户已在 MiniToo 上确认菜单栏能在翻页时钟与自定义动画间双向切换。Android 原生客户端尚未开始。
+>
+> [下一步与验收标准](TODO.md#下一步) · [开发交接](AGENTS.md) · [实机记录](docs/device-verification.md)
 
 ## 现在能做什么
+
+下表覆盖菜单栏、CLI 和研究脚本，不代表所有能力都已接入菜单栏。
 
 | 能力 | 状态 | 说明 |
 | --- | --- | --- |
@@ -25,7 +28,8 @@
 | 系统配置读写（33 字段） | ✅ 实机验证 | `Sys/SetConf`（整份覆盖）+ `Sys/DevUpdateConf`（回读 10 字段） |
 | 定时计划、闹钟、开关机计划、天气 | ✅ 实机验证 | `TimePlan/*`、`Alarm/Set`、`0x1F` 8 槽、`0x5D` |
 | 秒表 / 倒计时 / 记分板 / 噪音检测 | ✅ 实机验证 | `0x71`/`0x72`（⚠️ 记分板与噪音检测会持续大声鸣叫） |
-| 炫音工厂显示切换 / 温馨留言 | ✅ 实机/实抓 | `0x6A [00,00,01/00]`；留言走 `Voice/Upload` → `BD 29` → `0xBE` AAC |
+| 混音画面（官方「炫音工厂」） | 仅显示开关 | `0x6A` 进出画面；不播放音乐，未确认能随音乐律动，声音测试已暂停 |
+| 温馨留言 | 官方 App 实抓 | `Voice/Upload` → `BD 29` → `0xBE` AAC，未独立重放 |
 | 歌词：画帧方案（Mac 可用） | ✅ 实机验证 | `scripts/lyric_show.py`（CoreText 渲染 → `0x8B`） |
 | 歌词：原生文字（Android AVRCP） | ✅ 实机验证 | `scripts/lyric_native.py`（伪造静音音频 `title` + 手机音乐 App） |
 | 白噪声、番茄钟、音乐 | ⚠️ 按约定暂缓 | 协议已解；番茄钟进入后无法用协议退出，需按实体「返回」键 |
@@ -36,12 +40,12 @@
 
 ### 前置依赖
 
-- macOS、Rust 工具链（`cargo`）、Python 3、Swift 工具链（`swiftc`）、`blueutil`（`brew install blueutil`）
+- macOS 13+、Rust（`cargo`）、Python 3、Command Line Tools（`swiftc` + SwiftPM，无需完整 Xcode）。切换蓝牙归属用 `blueutil`；Python 差分测试需 `zstd`，图片/GIF 脚本还需 `ffmpeg`。
 - MiniToo 已与 Mac 配对（蓝牙地址可通过环境变量 `DIVOOM_ADDRESS` 指定，默认 `b1-21-81-3e-da-a2`）
-- 首次连接前编译蓝牙桥（`scripts/bin/spp_bridge`）：
+- 在仓库根目录执行以下命令，首次打包或修改 Swift 桥后生成 `scripts/bin/spp_bridge`，无需连接设备。`selftest` 只测编解码，不会编译桥。
 
 ```bash
-python3 scripts/minitoo.py selftest
+python3 -c 'from scripts.minitoo import ensure_bridge; print(ensure_bridge())'
 ```
 
 ### 0. macOS 菜单栏 App（[`apps/macos/`](apps/macos/README.md)）
@@ -52,7 +56,10 @@ open apps/macos/dist/Undivoom.app
 ```
 
 打包生成的 `Undivoom.app` 已内置 `minitoo` 与 `spp_bridge`（`LSUIElement = true`，仅驻留菜单栏），
-可一键切换表盘 / 硬件监控 / 猫鼠桌宠 / 自定义动画 / 混音画面（仅显示），并控制亮度、亮息屏、硬静音与表盘恢复。
+可切换表盘、硬件监控、猫鼠桌宠、自定义动画与混音画面，并控制亮度、屏幕和静音。
+
+- **先试切换**：点击「自定义动画」播放槽位 `984` 的已有作品，再点「翻页表盘」返回 `996`。这两个快捷键不受下拉框影响，也不会写入新作品。
+- **切到命令行前**：先停止菜单栏里的监控或桌宠，等它恢复表盘、释放连接。命令行和菜单栏不能同时占用 MiniToo。
 
 ### 1. Rust CLI（推荐入口：`crates/minitoo-cli`）
 
@@ -66,7 +73,10 @@ python3 scripts/diff_core.py          # Rust core vs Python 管线 68 组逐字�
 # 构建 CLI
 cargo build -p minitoo-cli
 
-# 连实机前：先确认静音（MiniToo 自带喇叭，手机静音无效！）
+# 查看设备状态（音量、亮度、屏幕），不进入工具页面
+./target/debug/minitoo status
+
+# 连实机做可能发声的测试前：先确认静音（手机静音无效）
 ./target/debug/minitoo mute
 
 # 硬件全链路冒烟（静音回读 / 音量 / 屏幕 / 8 工具槽 / 歌词配置 / 恢复表盘）
@@ -75,12 +85,16 @@ cargo build -p minitoo-cli
 # 硬件监控（本机 / 远端云电脑 / 手机三页轮转，支持断线自动重连，Ctrl-C 恢复表盘）
 ./target/debug/minitoo monitor
 
-# ASCII 字符画猫捉老鼠动态桌宠（默认 30 秒，可传秒数；Ctrl-C 恢复表盘）
+# ASCII 字符画猫捉老鼠动态桌宠（默认 16 秒；forever 持续播放，Ctrl-C 恢复表盘）
 ./target/debug/minitoo mascot 60
 ./target/debug/minitoo mascot-preview   # 离线导出 BMP 到 /tmp/mascot
 
-# 本地写入自定义动画槽（ClockId=984，不经过 Divoom 云）
-./target/debug/minitoo custom-animation
+# 只切换已有内容，不写入作品
+./target/debug/minitoo clock 984
+./target/debug/minitoo clock 996
+
+# 可选：写入/更新槽 984 内的测试作品（会改变作品列表，不经过 Divoom 云）
+# ./target/debug/minitoo custom-animation
 
 # 切回默认翻页表盘（996）
 ./target/debug/minitoo restore-clock
@@ -95,7 +109,7 @@ python3 scripts/minitoo.py mute
 python3 scripts/minitoo.py brightness 60
 python3 scripts/minitoo.py send-image path/to/pic.png
 python3 scripts/minitoo.py send-anim  path/to/clip.gif
-python3 scripts/minitoo.py sys-conf --set Time24Flag=1
+python3 scripts/minitoo.py sys-conf  # 仅读取；写入会整份覆盖
 python3 scripts/minitoo.py restore-clock
 
 # 画帧歌词（不依赖手机）
@@ -104,7 +118,7 @@ python3 scripts/lyric_show.py --lrc song.lrc --speed 500
 ```
 
 > ⚠️ **设备只接受一条蓝牙连接**（手机 App 和 Mac 不能同时连）：
-> - **切到 Mac**：手机端关蓝牙（`adb shell svc bluetooth disable`）+ `blueutil --power 1`。
+> - **切到 Mac**：手机端关蓝牙（仅 USB：`adb -s <USB序列号> shell svc bluetooth disable`，替换占位符后执行）+ `blueutil --power 1`。
 > - **切回手机**：**必须 `blueutil --power 0` 关闭 Mac 蓝牙**（仅断开音频连接会被 macOS 立刻自动回连），再开手机蓝牙并从 App 连接。
 
 ## 目录结构
@@ -131,7 +145,7 @@ GLOSSARY.md             领域术语
 | [docs/rust-core.md](docs/rust-core.md) | Rust core 与 `minitoo-cli` 架构、设计决策与实机冒烟记录 |
 | [docs/protocol-spec.md](docs/protocol-spec.md) | 协议规范：帧格式与每条命令的字节布局 |
 | [docs/feature-map.md](docs/feature-map.md) | App UI 功能 → 协议总表 |
-| [docs/device-verification.md](docs/device-verification.md) | 实验日志（实验 1–32，含真实帧样本与四层结论） |
+| [docs/device-verification.md](docs/device-verification.md) | 实验日志（含表盘丢帧排查、混音画面与音量测试边界） |
 | [docs/testing-strategy.md](docs/testing-strategy.md) | 四层测试策略（单元 / 差分 / 抓包回放 / 有状态假设备 / 实机） |
 | [docs/command-schemas.md](docs/command-schemas.md) | 各功能 JSON 载荷字段全集（源码提取） |
 | [docs/json-command-inventory.md](docs/json-command-inventory.md) | 498 条 JSON 命令清单 + 设备侧白名单 |
@@ -148,7 +162,8 @@ GLOSSARY.md             领域术语
 
 ## 路线
 
-1. 协议覆盖（已完成主体，剩余边缘项与声音类见 [TODO.md](TODO.md)）
-2. **Rust core + CLI（已完成并实机验证）**：`divoom-core`（131 单元 + 7 抓包回放 + 6 鲁棒性 + 4 文档测试，68/68 Python 差分一致）+ `minitoo-cli`（10 单元测试，含 `status` / `brightness` / `screen` / `clock` / `monitor` / `mascot` / `custom-animation`）
-3. **macOS 原生菜单栏 App（MVP 已落地：`apps/macos/`）**：SwiftUI `MenuBarExtra` + 自包含 `Undivoom.app` 打包脚本
-4. **Android 原生客户端**（RFCOMM `BluetoothSocket` + 原生 AVRCP 歌词集成）
+1. **先解决首次打包**：让 `build-app.sh` 在全新检出、没有预编译蓝牙桥时也能直接生成独立 App。
+2. **macOS 日常使用**：先做本地图片和 GIF 的预览、发送与返回表盘，再做登录时启动和安全的系统配置编辑。
+3. **Android 原生客户端**：先用 `BluetoothSocket` 接入 Rust core，验证读状态、静音和切表盘，再接入 AVRCP 歌词。
+
+详细顺序与验收标准见 [TODO.md](TODO.md#下一步)。混音、音乐律动和其他声音测试暂缓。
