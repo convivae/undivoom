@@ -108,7 +108,7 @@ legacy `0x8C/0x8D/0xB1` 在 MiniToo 上静默，但不代表自定义动画功�
 
 1. `Sys/SetConf` 全量读写（读缓存 → 改一项 → 整份写）——设置页全覆盖
 2. `Channel/SetClockSelectId` + `0x9F` 恢复配方 —— 显示态控制
-3. `0x8B` 显示链路 —— 图片/动画/文字
+3. `0x8B` 显示链路 —— 图片/动画/文字（已基于此实现实机验证的硬件监控 `minitoo monitor` 与 ASCII 猫捉老鼠桌宠 `minitoo mascot`，见 [device-verification.md §实验 32](device-verification.md#实验-32纯-rust-ascii-字符画桌宠动画猫捉老鼠实机验证)）
 4. `TimePlan/*`（当天秒数）—— 定时切换
 5. `Alarm/Set`（epoch 秒）—— 闹钟
 6. `0x1F` —— 开关机计划

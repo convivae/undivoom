@@ -15,6 +15,7 @@
 //! ```
 
 mod bridge;
+mod mascot;
 mod monitor;
 mod remote;
 mod sampler;
@@ -38,6 +39,37 @@ fn main() {
 
     if matches!(command, "-h" | "--help" | "help") {
         println!("{}", HELP);
+        return;
+    }
+
+    if command == "mascot-preview" {
+        // Draw the mascot locally as BMPs: art review without the device.
+        let out = std::env::var("OUT").unwrap_or_else(|_| "/tmp/mascot".to_string());
+        // Overrides let each mood be reviewed without waiting for the clock.
+        let env_u32 = |key: &str, fallback: u32| {
+            std::env::var(key)
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(fallback)
+        };
+        let snap = mascot::Snapshot {
+            hour: env_u32("MASCOT_HOUR", hour_now()),
+            minute: env_u32("MASCOT_MINUTE", minute_now()),
+            cpu: std::env::var("MASCOT_CPU")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0.62),
+            battery: Some(env_u32("MASCOT_BATTERY", 82) as u8),
+            charging: std::env::var("MASCOT_CHARGING").is_ok_and(|v| v == "1"),
+            weekday: "FR",
+            day: env_u32("MASCOT_DAY", 12),
+        };
+        let paths = mascot::write_preview_dir(Path::new(&out), &snap).expect("write previews");
+        println!(
+            "mood={:?} wrote {} frames to {out}",
+            snap.mood(),
+            paths.len()
+        );
         return;
     }
 
@@ -94,6 +126,7 @@ fn main() {
         "games" => toggle_display(&mut session, "game list", args.get(1).map(String::as_str)),
         "custom-face" => custom_face(&mut session, &args[1..]),
         "custom-animation" => custom_animation(&mut session, &args[1..]),
+        "mascot" => mascot_run(&mut session, args.get(1).map(String::as_str)),
         "raw" => raw(&mut session, &args[1..]),
         other => {
             eprintln!("unknown command {other:?}\n\n{HELP}");
@@ -124,6 +157,8 @@ commands:
   monitor         push hardware stats to the panel (Mac/Wuying/Phone pages)
                   auto-reconnects; Ctrl-C stops and restores the clock face
   custom-face N   write a test pattern into legacy custom slot N (0x8C)
+  mascot [secs]   push the animated mascot page (default 8s loop, Ctrl-C restores clock)
+  mascot-preview  draw the mascot locally as BMPs (no device)
   custom-animation [CLOCK_ID] [FILE_ID]
                   write our own 64x64 animation into a custom-animation slot
                   without Divoom's server: Channel/SetCustom -> BD 30 -> 0xBE
@@ -354,7 +389,10 @@ fn write_custom_animation(
         .unwrap_or(5);
     println!("Channel/SetCustomGalleryTime SingleGalleryTime={gallery_seconds}");
     session.send_json(&device::set_custom_gallery_time_json(
-        clock_id, custom_id, gallery_seconds, 0,
+        clock_id,
+        custom_id,
+        gallery_seconds,
+        0,
     ))?;
 
     println!("registering clock list and selecting clock {clock_id}...");
@@ -566,5 +604,117 @@ fn smoke(session: &mut Session<BridgeTransport>) -> divoom_core::Result<()> {
 
     println!("\nsmoke passed: transport, framing, ACK matching, mute verification,");
     println!("byte commands, JSON commands, and clock recovery all worked.");
+    Ok(())
+}
+
+/// Local hour, via libc so the mascot follows the same clock as the monitor.
+fn hour_now() -> u32 {
+    local_time_field(|tm| tm.tm_hour)
+}
+
+fn minute_now() -> u32 {
+    local_time_field(|tm| tm.tm_min)
+}
+
+fn local_time_field(pick: impl Fn(&libc::tm) -> i32) -> u32 {
+    unsafe {
+        let t = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&t, &mut tm);
+        pick(&tm).max(0) as u32
+    }
+}
+
+/// Weekday as two ASCII letters, for the header.
+fn weekday_now() -> &'static str {
+    const NAMES: [&str; 7] = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
+    let idx = unsafe {
+        let t = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&t, &mut tm);
+        tm.tm_wday.clamp(0, 6) as usize
+    };
+    NAMES[idx]
+}
+
+fn day_now() -> u32 {
+    local_time_field(|tm| tm.tm_mday)
+}
+
+/// Push the animated mascot chase driven by the independent cat and mouse
+/// controllers, streaming fresh simulation batches while the session runs.
+fn mascot_run(
+    session: &mut Session<BridgeTransport>,
+    seconds: Option<&str>,
+) -> divoom_core::Result<()> {
+    use divoom_core::display::{DisplayFile, ZstdCompressor};
+    use divoom_core::panel::Panel;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let total: u64 = seconds.and_then(|s| s.parse().ok()).unwrap_or(16);
+    let panel = Panel::MINITOO;
+    let compressor = ZstdCompressor::with_level(3);
+    let mut sampler = sampler::Sampler::new();
+    let _ = sampler.sample(); // prime the CPU delta
+    std::thread::sleep(Duration::from_millis(300));
+
+    let seed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(mascot::DEFAULT_SEED);
+    let mut world = mascot::World::new(seed);
+    let deadline = std::time::Instant::now() + Duration::from_secs(total);
+
+    println!(
+        "mascot: live 2D chase ({} frames/batch, ~{} ms/frame, {}s total)",
+        mascot::FRAME_COUNT,
+        mascot::FRAME_MS,
+        total
+    );
+    while std::time::Instant::now() < deadline {
+        let m = sampler.sample();
+        let snap = mascot::Snapshot {
+            hour: hour_now(),
+            minute: minute_now(),
+            cpu: m.cpu,
+            battery: (m.battery > 0).then_some(m.battery.min(100) as u8),
+            charging: !m.on_battery,
+            weekday: weekday_now(),
+            day: day_now(),
+        };
+        let frame_ms = snap.frame_ms();
+        let frames = world.next_batch(&snap, mascot::FRAME_COUNT);
+        let refs: Vec<&[u8]> = frames.iter().map(Vec::as_slice).collect();
+        let file = DisplayFile::build(&refs, frame_ms, panel, &compressor)?;
+        let report = session.send_display(&file, Duration::from_secs(6))?;
+        println!(
+            "mood={:?} cpu={:.0}% battery={:?} frames={} ms={} bytes={} chunks={}",
+            snap.mood(),
+            snap.cpu * 100.0,
+            snap.battery,
+            mascot::FRAME_COUNT,
+            frame_ms,
+            file.as_bytes().len(),
+            report.chunks
+        );
+
+        // Sleep until just before the batch finishes playing on the device
+        // (leaving ~400 ms headroom for the next transfer), capped by deadline.
+        let batch_ms = u64::from(mascot::FRAME_COUNT) * u64::from(frame_ms);
+        let wait = Duration::from_millis(batch_ms.saturating_sub(400));
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        std::thread::sleep(wait.min(remaining));
+    }
+
+    println!("mascot finished; restoring the clock face");
+    let _ = session.recover_clock(
+        device::DEFAULT_CLOCK_ID,
+        true,
+        &device::KNOWN_CLOCK_IDS,
+        REPLY_TIMEOUT,
+    );
     Ok(())
 }

@@ -288,6 +288,19 @@ impl Framebuffer {
         self.pixels[idx + 2] = color.2;
     }
 
+    /// Read a pixel, returning black out of bounds.
+    ///
+    /// Used by callers that scale already-rendered pixels (for example a 2x
+    /// version of the bitmap font).
+    #[must_use]
+    pub fn get(&self, x: i32, y: i32) -> Color {
+        if x < 0 || y < 0 || x >= self.width as i32 || y >= self.height as i32 {
+            return Color::BLACK;
+        }
+        let idx = ((y as u32 * self.width + x as u32) * 3) as usize;
+        Color(self.pixels[idx], self.pixels[idx + 1], self.pixels[idx + 2])
+    }
+
     /// Fill the entire framebuffer with a colour.
     pub fn fill(&mut self, color: Color) {
         for chunk in self.pixels.chunks_exact_mut(3) {
