@@ -45,11 +45,12 @@ assert_eq!(slot.to_frame().unwrap().payload, hex("01000101000022000000"));
 | `frame` | 帧编解码、流式重同步、ACK | `Frame` `Ack` `StreamParser` |
 | `command` | 命令号、子命令号、禁用清单 | `Command` `Ext` `ScreenState` |
 | `panel` | 面板几何（160×128）与帧尺寸校验 | `Panel` |
-| `display` | 显示文件、照片、分块、重传状态机 | `DisplayFile` `PhotoFile` `ChunkSender` |
+| `display` | 显示文件（`0x8B`）、相簿（`0x8F`）、自定义表盘（`0x8C`）、通用服务器文件（`0xBE`）、分块与重传状态机 | `DisplayFile` `PhotoFile` `CustomFaceFile` `ServerFile` `ChunkSender` |
+| `render` | 纯 Rust 5×7 ASCII 像素帧缓冲（无字体/图形库依赖） | `Framebuffer` `Color` |
 | `tools` | 秒表/记分板/噪音/倒计时 | `Tool` `ToolState` `Countdown` |
 | `schedule` | 定时计划、闹钟、开关机计划 | `TimePlanItem` `Alarm` `PowerSlot` `WeekMask` |
 | `config` | 系统配置（整份覆盖） | `SysConf` |
-| `device` | 音量、屏幕、表盘、恢复、时间、天气 | `WallClock` `Weather` `RecoveryStep` |
+| `device` | 音量、屏幕、表盘（`KNOWN_CLOCK_IDS` 含 `984`）、自定义动画、炫音/游戏、恢复、时间、天气 | `WallClock` `Weather` `RecoveryStep` `local_custom_id` |
 | `transport` | 字节通道抽象 + 内存 mock | `Transport` `MockTransport` |
 | `mock_device` | 有状态假设备、故障注入 | `MockDevice` `MockFault` |
 | `session` | 一条连接：请求/响应匹配与高层操作 | `Session` `TransferReport` |
@@ -114,11 +115,12 @@ core 不含 IO，平台链路在 `crates/minitoo-cli`：
 
 | 文件 | 作用 |
 | --- | --- |
-| `src/bridge.rs` | `BridgeTransport`：把 `scripts/spp_bridge.swift` 的行式 stdio 包成 `Transport` |
-| `src/main.rs` | `minitoo` CLI：`smoke` / `mute` / `volume` / `lyric-config` / `restore-clock` / `stop-tools` / `mixer` / `games` / `custom-face` / `raw` / `monitor` |
+| `src/bridge.rs` | `BridgeTransport`：把 `scripts/spp_bridge.swift` 的行式 stdio 包成 `Transport`（断线返回 `Error::Transport`） |
+| `src/main.rs` | `minitoo` CLI：`smoke` / `mute` / `volume` / `lyric-config` / `restore-clock` / `stop-tools` / `mixer` / `games` / `custom-face` / `custom-animation` / `monitor` / `mascot` / `mascot-preview` / `render-test` / `raw` |
 | `src/sampler.rs` | 本机采样：CPU 增量、Activity Monitor 口径内存、64 位网络计数、IOKit 电池功率 |
-| `src/remote.rs` | 影子云电脑（一次 SSH）与安卓手机（ADB）采样 |
-| `src/monitor.rs` | 三页轮转监控：渲染、推帧、动态页面集、断线重连 |
+| `src/remote.rs` | 云电脑（一次 SSH）与安卓手机（USB ADB）采样 |
+| `src/monitor.rs` | 三页轮转监控：渲染、去重推帧、动态页面集、指数退避断线重连 |
+| `src/mascot/` | 黑客绿 ASCII 字符画猫捉老鼠动态桌宠（`mod.rs` / `sprites.rs` / `cat.rs` / `mouse.rs`，独立猫鼠双控制器） |
 
 桥协议（已存在，不是新写的）：
 
@@ -198,24 +200,37 @@ reconnected (1 total); resuming monitor
 退避递增确认到位（2s → 4s → 8s），蓝牙恢复后约 13 秒内回到推帧状态，
 Ctrl-C 退出仍恢复表盘并打印 `1 reconnects`，事后 `0x09` 回读音量仍是 `00`。
 
+## ASCII 字符画动态桌宠（`minitoo mascot`）
+
+基于 `divoom_core::render::Framebuffer`（5×7 字体）与 `0x8B` 多帧显示链路渲染的全屏猫捉老鼠动态桌宠
+（见 [device-verification.md §实验 32](device-verification.md#实验-32纯-rust-ascii-字符画桌宠动画猫捉老鼠实机验证)）：
+
+- **双独立控制器**：`MouseController` 与 `CatController` 互不修改对方状态，每帧通过 `World` 交换只读观测；
+- **视觉规范**：纯侧面轮廓（水平镜像自动翻转 `/ \ ( ) < > [ ] { } \``）、双线粗短腿 + 圆爪、
+  禁用 `#` 避免井号网格噪点、`CELL_W = 6`、克制暗绿配色；
+- **流式推帧**：每批 48 帧（100–130 ms/帧，Zstd L3 约 44–54 KB），退出或 `Ctrl-C` 自动恢复表盘 `996`。
+  支持 `minitoo mascot-preview` 离线导出 BMP 帧审图。
+
 ## 命令
 
 ```bash
-cargo test -p divoom-core          # 105 单元测试 + 4 文档测试
-cargo clippy -p divoom-core --all-targets   # 零警告
-cargo doc -p divoom-core --no-deps          # 零警告
-cargo run -p divoom-core --example interop   # 导出压缩结果供 Python 对比
+cargo test --workspace                      # 129 core 单元 + 13 集成 + 4 文档 + 10 CLI 单元
+cargo clippy --all-targets -- -D warnings   # 零警告
+cargo doc --no-deps                         # 零警告
+python3 scripts/diff_core.py                # Rust vs Python 68/68 逐字节一致
+cargo run -p divoom-core --example interop  # 导出压缩结果供 Python 对比
 ```
 
 ## 尚未实现
 
 | 项 | 原因 |
 | --- | --- |
-| `Transport` 的蓝牙实现 | 平台相关，属于客户端 crate |
+| `Transport` 的原生蓝牙实现 | 平台相关，属于 macOS/Android 客户端 crate（当前 CLI 复用 `spp_bridge`） |
 | JPEG 编码 | core 收已编码的字节，编码留给客户端 |
 | 歌词（AVRCP） | 依赖平台媒体会话，不在 SPP 协议内 |
-| `0x8C`/`0x8D`/`0xB1` 自定义表盘写入 | 共享 PixelBean 编码器未解 |
 | 声音类命令封装 | 按约定暂缓；`Alarm`/`WhiteNoise` 已有类型但不要在实机触发 |
+
+（注：MiniToo 的自定义动画已通过 `Channel/SetCustom` + `BD 30` + `0xBE` `ServerFile` 完整实现并实机验证；`CustomFaceFile`（`0x8C`）保留给 legacy 机型。）
 
 ## 加新命令的流程
 
