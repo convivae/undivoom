@@ -75,8 +75,17 @@ final class DeviceController: ObservableObject {
 
     // MARK: - Mode switching
 
-    func selectMode(_ mode: DisplayMode) {
+    private func prepareDisplaySwitch() async -> Bool {
+        await stopLiveProcessIfNeeded()
+        guard activeMode == .mixer else { return true }
+        guard await runOneShot(args: ["mixer", "off"], label: "退出混音画面") else { return false }
+        activeMode = .clock
+        return true
+    }
+
+    func selectMode(_ requested: DisplayMode) {
         guard !isBusy else { return }
+        let mode: DisplayMode = requested == .mixer && activeMode == .mixer ? .clock : requested
         if mode.isLongRunning && liveMode == mode {
             // Clicking the active live mode stops it and restores the clock.
             Task { await stopLiveAndReturnToClock() }
@@ -87,10 +96,7 @@ final class DeviceController: ObservableObject {
             isBusy = true
             defer { isBusy = false }
 
-            await stopLiveProcessIfNeeded()
-            if activeMode == .mixer && mode != .mixer {
-                _ = await runOneShot(args: ["mixer", "off"], label: "退出炫音工厂")
-            }
+            guard await prepareDisplaySwitch() else { return }
 
             switch mode {
             case .clock, .customAnim:
@@ -101,10 +107,9 @@ final class DeviceController: ObservableObject {
                     activeMode = mode
                 }
             case .mixer:
-                let ok = await runOneShot(args: ["mixer", "on"], label: "开启炫音工厂")
-                if ok {
+                if await runOneShot(args: ["mixer", "on"], label: "请求混音画面") {
                     activeMode = .mixer
-                    phase = .idle
+                    liveDetail = "已发送 · 仅切换画面"
                 }
             case .monitor:
                 await waitForRfcommCooldown()
@@ -122,7 +127,7 @@ final class DeviceController: ObservableObject {
         Task {
             isBusy = true
             defer { isBusy = false }
-            await stopLiveProcessIfNeeded()
+            guard await prepareDisplaySwitch() else { return }
             let ok = await runOneShot(args: ["clock", "\(clockId)"], label: "切换表盘 \(clockId)")
             if ok {
                 activeMode = clockId == 984 ? .customAnim : .clock
@@ -174,7 +179,7 @@ final class DeviceController: ObservableObject {
         Task {
             isBusy = true
             defer { isBusy = false }
-            await stopLiveProcessIfNeeded()
+            guard await prepareDisplaySwitch() else { return }
             let ok = await runOneShot(args: ["restore-clock"], label: "恢复默认表盘 (996)")
             if ok {
                 selectedClockId = 996
@@ -189,7 +194,7 @@ final class DeviceController: ObservableObject {
         Task {
             isBusy = true
             defer { isBusy = false }
-            await stopLiveProcessIfNeeded()
+            guard await prepareDisplaySwitch() else { return }
             let ok = await runOneShot(args: ["custom-animation"], label: "本地写入自定义动画槽 984")
             if ok {
                 activeMode = .customAnim

@@ -52,7 +52,7 @@ open apps/macos/dist/Undivoom.app
 ```
 
 打包生成的 `Undivoom.app` 已内置 `minitoo` 与 `spp_bridge`（`LSUIElement = true`，仅驻留菜单栏），
-可一键切换表盘 / 硬件监控 / 猫鼠桌宠 / 自定义动画 / 炫音工厂，并控制亮度、亮息屏、硬静音与表盘恢复。
+可一键切换表盘 / 硬件监控 / 猫鼠桌宠 / 自定义动画 / 混音画面（仅显示），并控制亮度、亮息屏、硬静音与表盘恢复。
 
 ### 1. Rust CLI（推荐入口：`crates/minitoo-cli`）
 

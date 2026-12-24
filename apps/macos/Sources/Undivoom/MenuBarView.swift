@@ -153,6 +153,7 @@ struct MenuBarView: View {
             return controller.activeMode == mode && !mode.isLongRunning
         }()
 
+        let subtitle = isActive && mode == .mixer ? "点按回表盘" : mode.subtitle
         return Button {
             controller.selectMode(mode)
         } label: {
@@ -163,7 +164,7 @@ struct MenuBarView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(mode.title)
                         .font(.system(size: 12, weight: .medium))
-                    Text(mode.isLongRunning && isActive ? "点击停止" : mode.subtitle)
+                    Text(mode.isLongRunning && isActive ? "点击停止" : subtitle)
                         .font(.system(size: 10))
                         .foregroundStyle(isActive ? Color.primary.opacity(0.8) : Color.secondary)
                 }
@@ -182,6 +183,7 @@ struct MenuBarView: View {
             )
         }
         .buttonStyle(.plain)
+        .help(mode == .mixer ? "仅切换设备上的炫音工厂画面，不含乐器和伴奏。再次点击返回翻页表盘。" : mode.title)
         .disabled(controller.isBusy || controller.backendError != nil)
     }
 

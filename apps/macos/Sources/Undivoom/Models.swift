@@ -15,7 +15,7 @@ enum DisplayMode: String, CaseIterable, Identifiable {
         case .monitor: return "硬件监控"
         case .mascot: return "猫鼠桌宠"
         case .customAnim: return "自定义动画"
-        case .mixer: return "炫音工厂"
+        case .mixer: return "混音画面"
         }
     }
 
@@ -25,7 +25,7 @@ enum DisplayMode: String, CaseIterable, Identifiable {
         case .monitor: return "三端轮转"
         case .mascot: return "ASCII 追逐"
         case .customAnim: return "槽位 984"
-        case .mixer: return "0x6A 声浪"
+        case .mixer: return "不播放音乐"
         }
     }
 
