@@ -310,7 +310,7 @@ DEV→APP  JSON Voice/Marked {AttachmentId, Command}
 
 负载为 UTF-8 JSON 字符串（无结束符），封装在 `0x01` 新模式帧中（`bluetooth/r.java:452-462`）。Mac 独立脚本实测确认：**无需携带 `Token`、`UserId`、`DeviceId` 等账户/冗余字段即可生效**。
 
-**macOS 发送注意（实验 33）**：`Channel/SetClockSelectId` 没有显示 ACK。写入 `spp_bridge` 的 stdin 只是排队，不能立即强杀子进程。`QUIT` 排在最后一帧之后，须等桥完成 `writeSync` 并退出；即使写入成功也不能代替肉眼确认。实验 33 中用户已确认 `984` 显示多幅动画轮播，随后 `996` 恢复翻页时钟。
+**macOS 发送注意（实验 33）**：`Channel/SetClockSelectId` 没有显示 ACK。写入 `spp_bridge` 的 stdin 只是排队，不能立即强杀子进程。`QUIT` 排在最后一帧之后，须等桥完成 `writeSync` 并退出；即使写入成功也不能代替肉眼确认。实验 33 中用户已确认 `984` 显示多幅动画轮播，随后 `996` 恢复翻页时钟，菜单栏双向切换复测同样通过。
 
 | 命令 (`Command`) | 关键字段 | 状态 | 说明 |
 | --- | --- | --- | --- |
